@@ -45,8 +45,9 @@ jobs:
             echo "main_synced=false" >> "$GITHUB_OUTPUT"
           fi
 
-          # 2. Check how many upstream commits custom branch is behind
-          CUSTOM_BEHIND=$(git rev-list --count "origin/${CUSTOM_BRANCH}..upstream/main")
+          # 2. Check how many upstream commits affecting the macOS app custom branch is behind
+          APP_PATHS=(Sources Tests Vendor Package.swift resources scripts)
+          CUSTOM_BEHIND=$(git rev-list --count "origin/${CUSTOM_BRANCH}..upstream/main" -- "${APP_PATHS[@]}")
           UPSTREAM_SHA=$(git rev-parse --short upstream/main)
           LATEST_TAG=$(git describe --tags --abbrev=0 upstream/main 2>/dev/null || echo "none")
           echo "behind_count=${CUSTOM_BEHIND}" >> "$GITHUB_OUTPUT"
@@ -54,12 +55,12 @@ jobs:
           echo "latest_tag=${LATEST_TAG}" >> "$GITHUB_OUTPUT"
 
           if [ "$CUSTOM_BEHIND" -eq 0 ]; then
-            echo "Custom branch ${CUSTOM_BRANCH} is already up to date with upstream/main (${UPSTREAM_SHA})."
+            echo "No macOS app code changes in upstream/main (${UPSTREAM_SHA}); skipping reminder."
             exit 0
           fi
 
-          # 3. Collect commit summary and run a dry-run merge to detect conflicts
-          git log --oneline --no-decorate -n 30 "origin/${CUSTOM_BRANCH}..upstream/main" > /tmp/upstream_commits.txt
+          # 3. Collect app-relevant commit summary and run a dry-run merge to detect conflicts
+          git log --oneline --no-decorate -n 30 "origin/${CUSTOM_BRANCH}..upstream/main" -- "${APP_PATHS[@]}" > /tmp/upstream_commits.txt
 
           git checkout -B dry-run-merge "origin/${CUSTOM_BRANCH}"
           set +e
