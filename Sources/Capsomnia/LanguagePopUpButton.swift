@@ -27,12 +27,22 @@ final class LanguagePopUpButton: NSPopUpButton {
         setSelected(selected)
 
         NSLayoutConstraint.activate([
-            widthAnchor.constraint(equalToConstant: 124),
+            widthAnchor.constraint(equalToConstant: 146),
             heightAnchor.constraint(equalToConstant: 28)
         ])
     }
 
     required init?(coder: NSCoder) { nil }
+
+    func updateItems(_ items: [(title: String, value: String)], selected: String) {
+        menu?.removeAllItems()
+        for item in items {
+            let menuItem = NSMenuItem(title: item.title, action: nil, keyEquivalent: "")
+            menuItem.representedObject = item.value
+            menu?.addItem(menuItem)
+        }
+        setSelected(selected)
+    }
 
     var selectedValue: String {
         selectedItem?.representedObject as? String ?? ""

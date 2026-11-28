@@ -1,11 +1,11 @@
 import AppKit
-import Carbon.HIToolbox
 import CapsomniaControl
 import Foundation
 
 final class Capsomnia: NSObject, NSApplicationDelegate, NSMenuDelegate {
+    private var isAwakeEnabled = Preferences.awakeEnabled
     private var lastAppliedState: Bool?
-    private var isApplyingCapsLockState = false
+    private var isApplyingAwakeState = false
     private var lastConfirmedSleepState: Bool?
     private var awakeControlState = AwakeControlState()
     private var settingsHeaderStatus = SettingsHeaderStatus.error
@@ -21,94 +21,45 @@ final class Capsomnia: NSObject, NSApplicationDelegate, NSMenuDelegate {
         self?.log(message)
     })
     private lazy var lidOpenLockController: LidOpenLockController = {
-        let controller = LidOpenLockController(record: Preferences.lastLidOpenLock,
-                                              requestLock: ScreenLock.request,
-                                              save: { Preferences.lastLidOpenLock = $0 })
+        let controller = LidOpenLockController(
+            record: Preferences.lastLidOpenLock,
+            requestLock: ScreenLock.request,
+            save: { Preferences.lastLidOpenLock = $0 }
+        )
         controller.onChange = { [weak self] event in
-            self?.log("lid_open_lock outcome=\(event.outcome.rawValue) opened_at=\(event.openedAt.timeIntervalSince1970) requested_at=\(event.requestedAt?.timeIntervalSince1970 ?? 0) confirmed_at=\(event.confirmedAt?.timeIntervalSince1970 ?? 0)")
+            self?.log(
+                "lid_open_lock outcome=\(event.outcome.rawValue)"
+                    + " opened_at=\(event.openedAt.timeIntervalSince1970)"
+                    + " requested_at=\(event.requestedAt?.timeIntervalSince1970 ?? 0)"
+                    + " confirmed_at=\(event.confirmedAt?.timeIntervalSince1970 ?? 0)"
+            )
         }
         return controller
     }()
     private var sessionTimer = SessionAutoOffTimer()
     private var controlServer: ControlServer?
-    private var nextSecureInputCapsLockRetryAt = Date.distantPast
     private var didRequestDisplaySleepForClosedLid = false
     private var hasLoggedMissingClamshellState = false
     private var hasLoggedMissingDimmingClamshellState = false
-    private var hasLoggedMissingCapsLockState = false
     private var hasLoggedMissingDisplayState = false
     private var hasLoggedMissingSleepState = false
-    private var dedicatedModeError = false
     private var shouldRestoreSleepOnTerminate = true
     private var pollingTimer: Timer?
-    private var pendingCapsLockOffWorkItem: DispatchWorkItem?
-    private var pendingInputSourceRecoveryWorkItem: DispatchWorkItem?
     private var pendingAutoOffPreferenceApplyWorkItem: DispatchWorkItem?
-    private var globalCapsLockEventMonitor: Any?
-    private var localCapsLockEventMonitor: Any?
     private var signalSources: [DispatchSourceSignal] = []
     private var statusItem: NSStatusItem?
+    private weak var toggleAwakeMenuItem: NSMenuItem?
     private weak var autoOffStatusMenuItem: NSMenuItem?
     private var autoOffPresetMenuItems: [NSMenuItem] = []
     private weak var autoOffCustomMenuItem: NSMenuItem?
+    private weak var iconStyleMenuItem: NSMenuItem?
+    private var iconStyleSubmenuItems: [NSMenuItem] = []
     private weak var lidLockMenuItem: NSMenuItem?
     private weak var keepDisplayAwakeStatusMenuItem: NSMenuItem?
-    private weak var checkForUpdatesMenuItem: NSMenuItem?
-    private var updateController: UpdateController?
-    private lazy var toolsDownloadController: ToolsDownloadController = {
-        let controller = ToolsDownloadController()
-        controller.onDownloadingChange = { [weak self] downloading in
-            self?.settingsWindowController?.updateToolsDownloading(downloading)
-        }
-        controller.onStatusChange = { [weak self] message in
-            self?.settingsWindowController?.updateToolsMessage(message)
-        }
-        return controller
-    }()
     private var settingsWindowController: SettingsWindowController?
-    private let onImage = DotImage.make(color: Brand.led)
-    private let offImage = DotImage.make(color: NSColor(calibratedWhite: 0.58, alpha: 1.0))
-    private let errorImage = DotImage.make(color: .systemRed)
-    private let capsLockStateReader = SystemCapsLockStateReader()
-    private lazy var hidCapsLockMonitor: HIDCapsLockMonitor = {
-        let monitor = HIDCapsLockMonitor()
-        monitor.onChange = { [weak self] in
-            self?.handleHIDCapsLockChange()
-        }
-        return monitor
-    }()
-    private var nextHIDCapsLockMonitorCheckAt = Date.distantPast
-    private lazy var dedicatedCapsLockFilter: DedicatedCapsLockFilter = {
-        let filter = DedicatedCapsLockFilter()
-        filter.onCapsLockChange = { [weak self] in
-            // The tap also sees programmatic changes. Use it as a prompt to
-            // read the hardware, not as evidence of a user's ON/OFF intent.
-            self?.refreshAfterCapsLockEvent()
-        }
-        return filter
-    }()
-    private let capsLockToggleCoordinator = CapsLockToggleCoordinator()
     private let autoOffSleepCoordinator = AutoOffSleepCoordinator()
-    private let globalHotKeyManager = GlobalHotKeyManager()
-    private lazy var secureInputFocusMonitor = SecureInputFocusMonitor { [weak self] in
-        self?.applyCurrentCapsLockState(reason: "secure_input_focus")
-    }
-    private var nextDedicatedModeRetryAt = Date.distantPast
     private let helperRetryInterval: TimeInterval = 5
-    private let dedicatedModeRetryInterval: TimeInterval = 5
     private let sleepStateVerificationInterval: TimeInterval = 10
-    private let capsLockOffDebounceInterval: TimeInterval = 0.35
-    private let inputSourceNotificationDebounceInterval: TimeInterval = 0.1
-    private let userCapsLockEventSuppressionInterval: TimeInterval = 0.5
-    // Longer than the input-source suppression window: the external-off guard
-    // consults this after the 350 ms off-debounce and possible polling delay,
-    // so an intentional turn-off must stay recognizable for a few seconds.
-    private let userActionExternalGuardBypassInterval: TimeInterval = 3
-    private var suppressInputSourceRecoveryUntil = Date.distantPast
-    private var externalCapsLockOffGuardBypassUntil = Date.distantPast
-    private let selectedKeyboardInputSourceChangedNotificationName = Notification.Name(
-        kTISNotifySelectedKeyboardInputSourceChanged as String
-    )
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         if terminateIfNewerInteractiveDuplicate() {
@@ -117,18 +68,9 @@ final class Capsomnia: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
         restoreSavedDisplayBrightnessIfNeeded(reason: "startup")
         Preferences.registerDefaults()
-        restoreSavedSecureInputCapsLockIfNeeded(reason: "startup")
+        Preferences.showMenuBarIcon = true
+        isAwakeEnabled = Preferences.awakeEnabled
 
-        let controller = UpdateController(log: { [weak self] message in
-            self?.log(message)
-        })
-        controller.onAvailableVersionChange = { [weak self] in
-            self?.updateStatusMenuControls()
-            self?.settingsWindowController?.updateAvailableVersion(self?.updateController?.availableVersion)
-        }
-        updateController = controller
-
-        configureGlobalHotKey()
         let shouldShowInitialSetup = Preferences.consumeForceWelcomeOnNextLaunch()
             || !Preferences.didCompleteInitialSetup
 
@@ -138,32 +80,19 @@ final class Capsomnia: NSObject, NSApplicationDelegate, NSMenuDelegate {
             name: openSettingsNotificationName,
             object: appLabel
         )
-        DistributedNotificationCenter.default().addObserver(
-            self,
-            selector: #selector(handleSelectedKeyboardInputSourceChanged),
-            name: selectedKeyboardInputSourceChangedNotificationName,
-            object: nil
-        )
 
         NSApp.setActivationPolicy(.accessory)
         syncStatusItemVisibility()
-        installCapsLockEventMonitors()
         installSignalHandlers()
         installPollingMonitor()
-        log("start")
-        applyCurrentCapsLockState(reason: "startup")
+        log("start awake=\(isAwakeEnabled ? "on" : "off")")
+        applyCurrentAwakeState(reason: "startup")
         startControlServer()
 
         if shouldShowInitialSetup {
             showSettingsWindow(page: .initialPreferences)
         } else if ProcessInfo.processInfo.arguments.contains("--show-settings") {
             showSettingsWindow(page: .settings)
-        }
-
-        DispatchQueue.main.async { [weak self] in
-            self?.updateController?.cleanUpInstallerIfNeeded()
-            self?.updateController?.autoCheckIfDue()
-            self?.updateController?.startAutoCheckTimer()
         }
     }
 
@@ -174,21 +103,6 @@ final class Capsomnia: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     func applicationWillTerminate(_ notification: Notification) {
         controlServer?.stop()
-        hidCapsLockMonitor.stop()
-        dedicatedCapsLockFilter.stop()
-        secureInputFocusMonitor.stop()
-        if let globalCapsLockEventMonitor {
-            NSEvent.removeMonitor(globalCapsLockEventMonitor)
-        }
-        if let localCapsLockEventMonitor {
-            NSEvent.removeMonitor(localCapsLockEventMonitor)
-        }
-        globalCapsLockEventMonitor = nil
-        localCapsLockEventMonitor = nil
-        pendingCapsLockOffWorkItem?.cancel()
-        pendingCapsLockOffWorkItem = nil
-        pendingInputSourceRecoveryWorkItem?.cancel()
-        pendingInputSourceRecoveryWorkItem = nil
         pendingAutoOffPreferenceApplyWorkItem?.cancel()
         pendingAutoOffPreferenceApplyWorkItem = nil
         DistributedNotificationCenter.default().removeObserver(self)
@@ -201,7 +115,8 @@ final class Capsomnia: NSObject, NSApplicationDelegate, NSMenuDelegate {
         hotspotKeepAlive.setActive(false)
         guard shouldRestoreSleepOnTerminate else { return }
 
-        Preferences.secureInputCapsLockOverrideActive = false
+        isAwakeEnabled = false
+        Preferences.awakeEnabled = false
         let result = runHelper("off")
         log("terminate restore_off helper_status=\(result.status) stdout=\(result.stdout) stderr=\(result.stderr)")
     }
@@ -236,229 +151,19 @@ final class Capsomnia: NSObject, NSApplicationDelegate, NSMenuDelegate {
         showSettingsWindow(page: currentSettingsPage())
     }
 
-    @objc private func handleSelectedKeyboardInputSourceChanged(_ notification: Notification) {
-        guard Thread.isMainThread else {
-            DispatchQueue.main.async { [weak self] in
-                self?.handleSelectedKeyboardInputSourceChanged(notification)
-            }
-            return
-        }
-
-        let now = Date()
-        guard now >= suppressInputSourceRecoveryUntil,
-              !hidCapsLockMonitor.isPressed,
-              !isAutoOffInProgress,
-              !awakeControlState.secureInputCapsLockOverrideActive,
-              lastAppliedState == true else { return }
-
-        cancelPendingCapsLockOff()
-        if pendingInputSourceRecoveryWorkItem == nil {
-            log("input_source_changed recovery_scheduled")
-        }
-        scheduleInputSourceRecovery()
-    }
-
-    private func installCapsLockEventMonitors() {
-        ensureHIDCapsLockMonitor()
-        NSWorkspace.shared.notificationCenter.addObserver(
-            self,
-            selector: #selector(restartHIDCapsLockMonitorAfterWake),
-            name: NSWorkspace.didWakeNotification,
-            object: nil
-        )
-        let capsLockKeyCode = UInt16(kVK_CapsLock)
-        globalCapsLockEventMonitor = NSEvent.addGlobalMonitorForEvents(
-            matching: .flagsChanged
-        ) { [weak self] event in
-            guard event.keyCode == capsLockKeyCode else { return }
-            DispatchQueue.main.async {
-                self?.handleObservedCapsLockChange()
-            }
-        }
-        localCapsLockEventMonitor = NSEvent.addLocalMonitorForEvents(
-            matching: .flagsChanged
-        ) { [weak self] event in
-            if event.keyCode == capsLockKeyCode {
-                self?.handleObservedCapsLockChange()
-            }
-            return event
-        }
-        log(
-            "capslock_key_monitor global=\(globalCapsLockEventMonitor != nil ? "active" : "unavailable")"
-        )
-    }
-
-    @objc private func restartHIDCapsLockMonitorAfterWake(_ notification: Notification) {
-        DispatchQueue.main.async { [weak self] in
-            guard let self else { return }
-            self.hidCapsLockMonitor.stop()
-            self.nextHIDCapsLockMonitorCheckAt = .distantPast
-            self.ensureHIDCapsLockMonitor()
-        }
-    }
-
-    private func ensureHIDCapsLockMonitor() {
-        let now = Date()
-        guard now >= nextHIDCapsLockMonitorCheckAt else { return }
-        nextHIDCapsLockMonitorCheckAt = now.addingTimeInterval(helperRetryInterval)
-        let previous = hidCapsLockMonitor.state
-        let state = hidCapsLockMonitor.start()
-        if state != previous {
-            log("capslock_hid_monitor state=\(state) observing=\(hidCapsLockMonitor.isActive)")
-        }
-    }
-
-    private func handleObservedCapsLockChange() {
-        if hidCapsLockMonitor.isActive {
-            // Only the HID press is evidence of user intent. A flagsChanged
-            // event can also be produced by an OS or application state change.
-            refreshAfterCapsLockEvent()
-        } else {
-            // Keep the existing behavior when HID observation is unavailable.
-            handleUserCapsLockKeyEvent()
-        }
-    }
-
-    private func handleHIDCapsLockChange() {
-        let pressed = hidCapsLockMonitor.isPressed
-        log("capslock_hid \(pressed ? "pressed" : "released")")
-        // A key press has no ON/OFF direction. Discard recovery from before
-        // this physical action and follow the actual modifier-lock state.
-        cancelInputSourceRecovery()
-        if !isAutoOffInProgress,
-           !awakeControlState.isInFlight(.cli),
-           !awakeControlState.isInFlight(.manual) {
-            suppressInputSourceRecoveryUntil = .distantPast
-        }
-        if pressed {
-            refreshAfterCapsLockEvent()
-        } else {
-            // Finish the key action before accepting later source notifications.
-            // No guessed intent or grace period survives the release.
-            applyCurrentCapsLockState(reason: "capslock_hid_release", keyReleased: true)
-            refreshSettingsHeaderStatus()
-        }
-    }
-
-    private func handleUserCapsLockKeyEvent() {
-        guard Thread.isMainThread else {
-            DispatchQueue.main.async { [weak self] in
-                self?.handleUserCapsLockKeyEvent()
-            }
-            return
-        }
-
-        suppressInputSourceRecoveryForUserAction(reason: "capslock_key")
-        refreshAfterCapsLockEvent()
-    }
-
-    private func refreshAfterCapsLockEvent() {
-        // Leave the event callback before running the helper or updating UI.
-        // Read the actual state; event flags are not the source of truth.
-        DispatchQueue.main.async { [weak self] in
-            self?.applyCurrentCapsLockState(reason: "capslock_event")
-            self?.refreshSettingsHeaderStatus()
-        }
-    }
-
-    private func suppressInputSourceRecoveryForUserAction(reason: String) {
-        cancelInputSourceRecovery()
-        suppressInputSourceRecoveryUntil = Date().addingTimeInterval(
-            userCapsLockEventSuppressionInterval
-        )
-        externalCapsLockOffGuardBypassUntil = Date().addingTimeInterval(
-            userActionExternalGuardBypassInterval
-        )
-        log("\(reason) user_action input_source_recovery_suppressed")
-    }
-
-    private func scheduleInputSourceRecovery() {
-        pendingInputSourceRecoveryWorkItem?.cancel()
-
-        let workItem = DispatchWorkItem { [weak self] in
-            guard let self else { return }
-            self.pendingInputSourceRecoveryWorkItem = nil
-            self.reassertCapsLockAfterInputSourceChange(reason: "input_source_changed")
-        }
-        pendingInputSourceRecoveryWorkItem = workItem
-        DispatchQueue.main.asyncAfter(
-            deadline: .now() + inputSourceNotificationDebounceInterval,
-            execute: workItem
-        )
-    }
-
-    private func reassertCapsLockAfterInputSourceChange(reason: String) {
-        // Recheck when queued recovery actually runs. The 500 ms notification
-        // suppression can expire before HID OFF and helper confirmation finish.
-        guard lastAppliedState == true,
-              !isAutoOffInProgress,
-              !awakeControlState.secureInputCapsLockOverrideActive,
-              Date() >= suppressInputSourceRecoveryUntil else { return }
-
-        guard let capsLockOn = capsLockStateReader.currentState() else {
-            log("\(reason) capslock_state_unavailable recovery_pending")
-            updateStatusError()
-            return
-        }
-
-        guard !capsLockOn else {
-            refreshStatus(capsLockOn: true)
-            return
-        }
-
-        // Do not suppress input-source notifications after this write: another
-        // real switch can arrive immediately. The debounce coalesces notifications,
-        // and the ON check above makes a notification from our own write a no-op.
-        let result = SystemCapsLockController.set(true)
-        log("\(reason) reassert_capslock result=\(String(describing: result))")
-        guard result == .changed(to: true) else {
-            updateStatusError()
-            return
-        }
-
-        apply(capsLockOn: true, reason: "\(reason)_reasserted")
-    }
-
-    private func cancelInputSourceRecovery() {
-        cancelPendingCapsLockOff()
-        pendingInputSourceRecoveryWorkItem?.cancel()
-        pendingInputSourceRecoveryWorkItem = nil
-    }
-
-    private func cancelPendingCapsLockOff() {
-        pendingCapsLockOffWorkItem?.cancel()
-        pendingCapsLockOffWorkItem = nil
-    }
-
-    private var isAutoOffInProgress: Bool {
-        awakeControlState.isInFlight(.autoOff) || autoOffSleepCoordinator.isPending
-    }
-
-    /// The live Caps Lock state used for the status indicator, falling back
-    /// to the last applied sleep state only when the hardware state is
-    /// temporarily unavailable.
-    private var currentCapsLockState: Bool {
-        if awakeControlState.secureInputCapsLockOverrideActive {
-            return true
-        }
-        return capsLockStateReader.currentState() ?? lastAppliedState ?? false
+    private var currentAwakeState: Bool {
+        isAwakeEnabled
     }
 
     private func syncStatusItemVisibility() {
-        if Preferences.showMenuBarIcon {
-            if statusItem == nil {
-                installStatusItem()
-            }
-
-            refreshStatus(capsLockOn: currentCapsLockState)
-        } else if let item = statusItem {
-            NSStatusBar.system.removeStatusItem(item)
-            statusItem = nil
+        if statusItem == nil {
+            installStatusItem()
         }
+        refreshStatus(awakeOn: currentAwakeState)
     }
 
     private func installStatusItem() {
-        let item = NSStatusBar.system.statusItem(withLength: 24)
+        let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
         statusItem = item
 
         if let button = item.button {
@@ -467,10 +172,10 @@ final class Capsomnia: NSObject, NSApplicationDelegate, NSMenuDelegate {
             button.toolTip = appName
         }
 
-        log("status_item installed visible=\(item.isVisible) length=\(item.length) button=\(item.button != nil)")
+        log("status_item installed visible=\(item.isVisible) button=\(item.button != nil)")
 
         rebuildStatusMenu()
-        updateStatus(capsLockOn: false)
+        updateStatus(awakeOn: currentAwakeState)
     }
 
     private func rebuildStatusMenu() {
@@ -479,13 +184,16 @@ final class Capsomnia: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let strings = AppStrings.current()
         let menu = NSMenu()
         menu.delegate = self
-        let toggleCapsLockItem = NSMenuItem(
-            title: strings.toggleCapsLock,
-            action: #selector(toggleCapsLockFromMenu),
+
+        let toggleItem = NSMenuItem(
+            title: currentAwakeState ? strings.menuAwakeOnTitle : strings.menuAwakeOffTitle,
+            action: #selector(toggleAwakeFromMenu),
             keyEquivalent: ""
         )
-        toggleCapsLockItem.target = self
-        menu.addItem(toggleCapsLockItem)
+        toggleItem.target = self
+        toggleItem.state = currentAwakeState ? .on : .off
+        menu.addItem(toggleItem)
+        toggleAwakeMenuItem = toggleItem
         menu.addItem(NSMenuItem.separator())
 
         let autoOffItem = NSMenuItem(title: strings.autoOffTimer, action: nil, keyEquivalent: "")
@@ -528,8 +236,12 @@ final class Capsomnia: NSObject, NSApplicationDelegate, NSMenuDelegate {
         keepDisplayAwakeItem.target = self
         menu.addItem(keepDisplayAwakeItem)
         keepDisplayAwakeStatusMenuItem = keepDisplayAwakeItem
-        let lockItem = NSMenuItem(title: LidOpenLockText.current.title,
-                                 action: #selector(toggleLidLockFromMenu), keyEquivalent: "")
+
+        let lockItem = NSMenuItem(
+            title: LidOpenLockText.current.title,
+            action: #selector(toggleLidLockFromMenu),
+            keyEquivalent: ""
+        )
         lockItem.target = self
         lockItem.indentationLevel = 1
         menu.addItem(lockItem)
@@ -537,26 +249,32 @@ final class Capsomnia: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
         menu.addItem(NSMenuItem.separator())
 
+        let iconStyleParentItem = NSMenuItem(
+            title: strings.menuBarIconStyleTitle,
+            action: nil,
+            keyEquivalent: ""
+        )
+        let iconStyleSubmenu = NSMenu(title: strings.menuBarIconStyleTitle)
+        iconStyleSubmenuItems = []
+        for style in MenuBarIconStyle.allCases {
+            let styleItem = NSMenuItem(
+                title: style.displayName(for: Preferences.language),
+                action: #selector(selectMenuBarIconStyleFromMenu),
+                keyEquivalent: ""
+            )
+            styleItem.target = self
+            styleItem.representedObject = style.rawValue
+            styleItem.state = (style == Preferences.menuBarIconStyle) ? .on : .off
+            iconStyleSubmenu.addItem(styleItem)
+            iconStyleSubmenuItems.append(styleItem)
+        }
+        menu.setSubmenu(iconStyleSubmenu, for: iconStyleParentItem)
+        menu.addItem(iconStyleParentItem)
+        iconStyleMenuItem = iconStyleParentItem
+
         let openItem = NSMenuItem(title: strings.openCapsomnia, action: #selector(openCapsomnia), keyEquivalent: "o")
         openItem.target = self
         menu.addItem(openItem)
-
-        let updatesItem = NSMenuItem(
-            title: strings.checkForUpdates,
-            action: #selector(checkForUpdatesFromMenu),
-            keyEquivalent: ""
-        )
-        updatesItem.target = self
-        menu.addItem(updatesItem)
-        checkForUpdatesMenuItem = updatesItem
-
-        let supportItem = NSMenuItem(
-            title: strings.supportCapsomnia,
-            action: #selector(supportCapsomnia),
-            keyEquivalent: ""
-        )
-        supportItem.target = self
-        menu.addItem(supportItem)
 
         menu.addItem(NSMenuItem.separator())
 
@@ -570,62 +288,38 @@ final class Capsomnia: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     func menuWillOpen(_ menu: NSMenu) {
         updateStatusMenuControls()
-        updateController?.autoCheckIfDue()
     }
 
-    @objc private func checkForUpdatesFromMenu() {
-        if let availableVersion = updateController?.availableVersion {
-            updateController?.promptDownload(version: availableVersion)
-        } else {
-            updateController?.checkNow()
+    @objc private func toggleAwakeFromMenu() {
+        setAwakeEnabled(!currentAwakeState, source: "menu")
+    }
+
+    @objc private func selectMenuBarIconStyleFromMenu(_ sender: NSMenuItem) {
+        guard let rawValue = sender.representedObject as? String,
+              let style = MenuBarIconStyle(rawValue: rawValue) else { return }
+        setMenuBarIconStyle(style)
+    }
+
+    private func setAwakeEnabled(_ target: Bool, source: String) {
+        isAwakeEnabled = target
+        Preferences.awakeEnabled = target
+        if !target {
+            sessionTimer.reset()
         }
+        log("\(source)_set_awake target=\(target ? "on" : "off")")
+        applyCurrentAwakeState(reason: source)
+        refreshStatus(awakeOn: currentAwakeState)
+        updateStatusMenuControls()
+        settingsWindowController?.reloadText()
     }
 
-    @objc private func supportCapsomnia() {
-        NSWorkspace.shared.open(supportURL)
-    }
-
-    @objc private func toggleCapsLockFromMenu() {
-        // NSMenu tracks in a non-default run loop mode. Scheduling in the
-        // default mode lets the action return and menu tracking finish before
-        // changing the real modifier-lock state.
-        RunLoop.main.perform(inModes: [.default]) { [weak self] in
-            self?.requestCapsLockToggle(source: "menu")
-        }
-    }
-
-    private func requestCapsLockToggle(source: String) {
-        let target = !currentCapsLockState
-        guard beginAwakeOperation(.manual, target: target, source: source) else { return }
-        log("\(source)_toggle_capslock requested target=\(target ? "on" : "off")")
-        capsLockToggleCoordinator.requestSet(target) { [weak self] result in
-            guard let self else { return }
-            self.finishAwakeOperation(.manual, toggleResult: result)
-            self.handleCapsLockToggleResult(result, source: source)
-            self.applyCurrentCapsLockState(reason: source)
-        }
-    }
-
-    private func handleCapsLockToggleResult(
-        _ result: CapsLockToggleResult,
-        source: String
-    ) {
-        switch result {
-        case let .changed(target):
-            cancelInputSourceRecovery()
-            log("\(source)_toggle_capslock target=\(target ? "on" : "off") succeeded=true")
-        case .unavailable:
-            log("\(source)_toggle_capslock failed=hid_system_unavailable")
-        case let .writeFailed(target):
-            log("\(source)_toggle_capslock target=\(target ? "on" : "off") failed=write_state")
-        case let .verificationFailed(target, actual):
-            let actualValue = actual.map { $0 ? "on" : "off" } ?? "unknown"
-            log(
-                "\(source)_toggle_capslock target=\(target ? "on" : "off")"
-                    + " failed=verification actual=\(actualValue)"
-            )
-        }
-        refreshSettingsHeaderStatus()
+    private func setMenuBarIconStyle(_ style: MenuBarIconStyle) {
+        guard Preferences.menuBarIconStyle != style else { return }
+        Preferences.menuBarIconStyle = style
+        refreshStatus(awakeOn: currentAwakeState)
+        updateStatusMenuControls()
+        settingsWindowController?.reloadText()
+        log("preference menu_bar_icon_style=\(style.rawValue)")
     }
 
     @objc private func selectAutoOffPreset(_ sender: NSMenuItem) {
@@ -668,11 +362,14 @@ final class Capsomnia: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private func showSettingsWindow(page: SettingsPage) {
         if settingsWindowController == nil {
             settingsWindowController = SettingsWindowController(
-                onDedicatedCapsLockModeChange: { [weak self] enabled in
-                    self?.setDedicatedCapsLockMode(enabled)
+                onAwakeEnabledChange: { [weak self] enabled in
+                    self?.setAwakeEnabled(enabled, source: "settings_window")
                 },
-                onShowMenuBarIconChange: { [weak self] enabled in
-                    self?.setShowMenuBarIcon(enabled)
+                awakeEnabledProvider: { [weak self] in
+                    self?.currentAwakeState ?? false
+                },
+                onMenuBarIconStyleChange: { [weak self] style in
+                    self?.setMenuBarIconStyle(style)
                 },
                 onLanguageChange: { [weak self] language in
                     self?.setLanguage(language)
@@ -691,16 +388,6 @@ final class Capsomnia: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 onKeepHotspotAliveChange: { [weak self] enabled in
                     self?.setKeepHotspotAlive(enabled)
                 },
-                onIgnoreExternalCapsLockOffWhileLidClosedChange: { [weak self] enabled in
-                    self?.setIgnoreExternalCapsLockOffWhileLidClosed(enabled)
-                },
-                onHideCapsLockIndicatorChange: { [weak self] hidden in
-                    self?.setHideCapsLockIndicator(hidden)
-                },
-                capsLockIndicatorStateProvider: { [weak self] in
-                    self?.capsLockIndicatorDisplayState()
-                        ?? CapsLockIndicatorDisplayState(hidden: false, restartPending: false)
-                },
                 onAutoOffMinutesChange: { [weak self] minutes in
                     self?.setAutoOffMinutes(minutes)
                 },
@@ -710,35 +397,15 @@ final class Capsomnia: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 autoOffDisplayProvider: { [weak self] in
                     self?.autoOffDisplayState() ?? .idle(minutes: 0)
                 },
-                onKeyboardShortcutChange: { [weak self] shortcut in
-                    self?.setKeyboardShortcut(shortcut) ?? false
-                },
-                onKeyboardShortcutRecordingChange: { [weak self] isRecording in
-                    self?.setKeyboardShortcutRecording(isRecording)
-                },
-                onAutomaticUpdateChecksChange: { [weak self] enabled in
-                    self?.setAutomaticUpdateChecks(enabled)
-                },
                 onFinishInitialSetup: { [weak self] in
                     Preferences.didCompleteInitialSetup = true
                     self?.log("initial_setup_complete")
-                },
-                onUpdate: { [weak self] version in
-                    self?.updateController?.promptDownload(version: version)
-                },
-                onReleaseNotes: { [weak self] version in
-                    self?.updateController?.openReleaseNotes(version: version)
-                },
-                onToolsDownload: { [weak self] in
-                    self?.toolsDownloadController.promptDownload(from: self?.settingsWindowController?.window)
                 },
                 autoOffDescriptionProvider: { [weak self] in self?.sessionTimerDescription() },
                 onLidOpenLockChange: { [weak self] enabled in self?.setLidLockEnabled(enabled) }
             )
         }
 
-        settingsWindowController?.updateAvailableVersion(updateController?.availableVersion)
-        settingsWindowController?.updateToolsDownloading(toolsDownloadController.isDownloading)
         refreshSettingsHeaderStatus()
         settingsWindowController?.updateHeaderStatus(settingsHeaderStatus)
         settingsWindowController?.show(page: page)
@@ -748,44 +415,11 @@ final class Capsomnia: NSObject, NSApplicationDelegate, NSMenuDelegate {
         Preferences.didCompleteInitialSetup ? .settings : .initialPreferences
     }
 
-    private func setShowMenuBarIcon(_ enabled: Bool) {
-        Preferences.showMenuBarIcon = enabled
-        syncStatusItemVisibility()
-        rebuildStatusMenu()
-        settingsWindowController?.reloadText()
-        log("preference show_menu_bar_icon=\(enabled ? "on" : "off")")
-    }
-
-    private func setDedicatedCapsLockMode(_ enabled: Bool) {
-        Preferences.dedicatedCapsLockMode = enabled
-        nextDedicatedModeRetryAt = .distantPast
-
-        if !enabled {
-            dedicatedCapsLockFilter.stop()
-            secureInputFocusMonitor.stop()
-            dedicatedModeError = false
-        }
-
-        let ready = ensureDedicatedCapsLockFilter(
-            promptForPermission: enabled,
-            reason: "preference"
-        )
-        syncStatusItemVisibility()
-        rebuildStatusMenu()
-        applyCurrentCapsLockState(reason: "preference")
-        settingsWindowController?.reloadText()
-        log(
-            "preference dedicated_caps_lock_mode=\(enabled ? "on" : "off")"
-                + " filter_ready=\(ready ? "yes" : "no")"
-        )
-    }
-
     private func setLanguage(_ language: AppLanguage) {
         guard Preferences.language != language else { return }
         Preferences.language = language
         rebuildStatusMenu()
-
-        refreshStatus(capsLockOn: currentCapsLockState)
+        refreshStatus(awakeOn: currentAwakeState)
         settingsWindowController?.reloadText()
         log("preference language=\(language.rawValue)")
     }
@@ -797,25 +431,20 @@ final class Capsomnia: NSObject, NSApplicationDelegate, NSMenuDelegate {
         log("preference launch_at_login=\(enabled ? "on" : "off")")
     }
 
-    private func setAutomaticUpdateChecks(_ enabled: Bool) {
-        Preferences.automaticUpdateChecks = enabled
-        log("preference automatic_update_checks=\(enabled ? "on" : "off")")
-    }
-
     private func setKeepDisplayAwake(_ enabled: Bool) {
         Preferences.keepDisplayAwake = enabled
-        let capsLockOn = currentCapsLockState
+        let awakeOn = currentAwakeState
         if enabled {
             didRequestDisplaySleepForClosedLid = false
             nextDisplaySleepRetryAt = .distantPast
         }
         syncDisplayAwakeAssertion(
-            capsLockOn: capsLockOn,
-            sleepPreventionConfirmed: failedSleepState == nil && lastAppliedState == capsLockOn,
+            awakeOn: awakeOn,
+            sleepPreventionConfirmed: failedSleepState == nil && lastAppliedState == awakeOn,
             reason: "preference"
         )
         if !enabled {
-            evaluateDisplaySleepForClosedLid(capsLockOn: capsLockOn, reason: "preference")
+            evaluateDisplaySleepForClosedLid(awakeOn: awakeOn, reason: "preference")
         }
         updateStatusMenuControls()
         settingsWindowController?.reloadText()
@@ -824,53 +453,18 @@ final class Capsomnia: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     private func setKeepHotspotAlive(_ enabled: Bool) {
         Preferences.keepHotspotAlive = enabled
-        syncHotspotKeepAlive(capsLockOn: currentCapsLockState, reason: "preference")
+        syncHotspotKeepAlive(awakeOn: currentAwakeState, reason: "preference")
         settingsWindowController?.reloadText()
         log("preference keep_hotspot_alive=\(enabled ? "on" : "off")")
-    }
-
-    private func setIgnoreExternalCapsLockOffWhileLidClosed(_ enabled: Bool) {
-        Preferences.ignoreExternalCapsLockOffWhileLidClosed = enabled
-        log("preference ignore_external_capslock_off_while_lid_closed=\(enabled ? "on" : "off")")
-    }
-
-    /// The indicator toggle reflects the on-disk feature-flag override, so a
-    /// failed helper call simply leaves the toggle on its previous state when
-    /// the window reloads.
-    private func setHideCapsLockIndicator(_ hidden: Bool) {
-        let result = runHelper(hidden ? indicatorHideHelperMode : indicatorShowHelperMode)
-        let applied = result.status == 0 && CapsLockIndicatorFeatureFlag.isHidden() == hidden
-        log(
-            "preference hide_caps_lock_indicator=\(hidden ? "on" : "off")"
-                + " helper_status=\(result.status) applied=\(applied)"
-                + " stdout=\(result.stdout) stderr=\(result.stderr)"
-        )
-        settingsWindowController?.reloadText()
-    }
-
-    private func capsLockIndicatorDisplayState() -> CapsLockIndicatorDisplayState {
-        let hidden = CapsLockIndicatorFeatureFlag.isHidden()
-        let evaluation = CapsLockIndicatorRestartPolicy.evaluate(
-            snapshot: Preferences.capsLockIndicatorBootSnapshot,
-            currentBootTime: SystemBootTimeReader.bootTime(),
-            currentHidden: hidden
-        )
-        if evaluation.snapshot != Preferences.capsLockIndicatorBootSnapshot {
-            Preferences.capsLockIndicatorBootSnapshot = evaluation.snapshot
-        }
-        return CapsLockIndicatorDisplayState(
-            hidden: hidden,
-            restartPending: evaluation.restartPending
-        )
     }
 
     /// Advance the auto-off timer and, if it has elapsed, turn awake mode off.
     /// Returns `true` when an auto-off was triggered this call.
     @discardableResult
-    private func evaluateAutoOff(capsLockOn: Bool, reason: String) -> Bool {
+    private func evaluateAutoOff(awakeOn: Bool, reason: String) -> Bool {
         let previousSource = sessionTimer.source
         let didFire = sessionTimer.evaluate(
-            capsLockOn: capsLockOn,
+            capsLockOn: awakeOn,
             defaultMinutes: Preferences.autoOffMinutes,
             now: Date()
         )
@@ -882,20 +476,17 @@ final class Capsomnia: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     private func fireAutoOff(reason: String) {
-        guard beginAwakeOperation(.autoOff, target: false, source: "auto_off") else { return }
         log("auto_off elapsed reason=\(reason)")
-        capsLockToggleCoordinator.requestSet(false) { [weak self] result in
-            guard let self else { return }
-            self.finishAwakeOperation(.autoOff, toggleResult: result)
-            self.autoOffSleepCoordinator.recordCapsLockResult(result)
-            self.handleCapsLockToggleResult(result, source: "auto_off")
-            self.applyCurrentCapsLockState(reason: "auto_off")
-        }
+        isAwakeEnabled = false
+        Preferences.awakeEnabled = false
+        autoOffSleepCoordinator.recordCapsLockResult(.changed(to: false))
+        apply(awakeOn: false, reason: "auto_off")
+        updateStatusMenuControls()
+        settingsWindowController?.reloadText()
     }
 
     private func setAutoOffMinutes(_ minutes: Int, preserveSessionOverride: Bool = false) {
         Preferences.autoOffMinutes = minutes
-        // CLI settings alter the default without replacing a one-shot timer.
         if !preserveSessionOverride || sessionTimer.overrideSeconds == nil {
             sessionTimer.reset()
         }
@@ -903,13 +494,11 @@ final class Capsomnia: NSObject, NSApplicationDelegate, NSMenuDelegate {
         settingsWindowController?.reloadText()
         log("preference auto_off_minutes=\(minutes)")
 
-        // Let AppKit paint the selected value before querying pmset/helper state,
-        // and coalesce rapid +/- clicks so only the final value is re-applied.
         pendingAutoOffPreferenceApplyWorkItem?.cancel()
         let workItem = DispatchWorkItem { [weak self] in
             guard let self else { return }
             self.pendingAutoOffPreferenceApplyWorkItem = nil
-            self.applyCurrentCapsLockState(reason: "preference")
+            self.applyCurrentAwakeState(reason: "preference")
         }
         pendingAutoOffPreferenceApplyWorkItem = workItem
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.05, execute: workItem)
@@ -917,17 +506,17 @@ final class Capsomnia: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     private func restartAutoOff() {
         sessionTimer.restart(
-            capsLockOn: currentCapsLockState,
+            capsLockOn: currentAwakeState,
             defaultMinutes: Preferences.autoOffMinutes,
             now: Date()
         )
         log("auto_off restart")
-        applyCurrentCapsLockState(reason: "restart")
+        applyCurrentAwakeState(reason: "restart")
     }
 
     private func autoOffDisplayState() -> AutoOffDisplayState {
         let minutes = Preferences.autoOffMinutes
-        guard currentCapsLockState else {
+        guard currentAwakeState else {
             return .idle(minutes: minutes)
         }
         let seconds = sessionTimer.duration(defaultMinutes: minutes)
@@ -941,6 +530,10 @@ final class Capsomnia: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private func updateStatusMenuControls() {
         let strings = AppStrings.current()
         let selectedMinutes = Preferences.autoOffMinutes
+        let awakeOn = currentAwakeState
+
+        toggleAwakeMenuItem?.title = awakeOn ? strings.menuAwakeOnTitle : strings.menuAwakeOffTitle
+        toggleAwakeMenuItem?.state = awakeOn ? .on : .off
 
         autoOffStatusMenuItem?.title = AutoOffMenuFormatter.title(
             base: strings.autoOffTimer,
@@ -961,71 +554,31 @@ final class Capsomnia: NSObject, NSApplicationDelegate, NSMenuDelegate {
         lidLockMenuItem?.title = LidOpenLockText.current.title
         lidLockMenuItem?.state = Preferences.lockOnLidOpen ? .on : .off
         lidLockMenuItem?.isHidden = !Preferences.keepDisplayAwake
-        checkForUpdatesMenuItem?.title = updateController?.availableVersion.map {
-            String(format: strings.updateAvailableMenuFormat, $0)
-        } ?? strings.checkForUpdates
-    }
 
-    func configureGlobalHotKey() {
-        globalHotKeyManager.onTrigger = { [weak self] in
-            self?.requestCapsLockToggle(source: "shortcut")
+        iconStyleMenuItem?.title = strings.menuBarIconStyleTitle
+        for styleItem in iconStyleSubmenuItems {
+            guard let rawValue = styleItem.representedObject as? String,
+                  let style = MenuBarIconStyle(rawValue: rawValue) else { continue }
+            styleItem.title = style.displayName(for: Preferences.language)
+            styleItem.state = (style == Preferences.menuBarIconStyle) ? .on : .off
         }
-
-        let shortcut = Preferences.keyboardShortcut
-        let status = globalHotKeyManager.replaceShortcut(with: shortcut)
-        guard status == noErr else {
-            // Registration can fail temporarily (for example, while another
-            // instance owns the key). Keep the user's saved shortcut.
-            log("shortcut_register startup_failed status=\(status) saved_shortcut_preserved=true")
-            return
-        }
-
-        if let shortcut {
-            log("shortcut_register startup=\(shortcut.displayValue) succeeded=true")
-        }
-    }
-
-    private func setKeyboardShortcut(_ shortcut: KeyboardShortcut?) -> Bool {
-        let status = globalHotKeyManager.replaceShortcut(with: shortcut)
-        guard status == noErr else {
-            log(
-                "shortcut_register value=\(shortcut?.displayValue ?? "none")"
-                    + " failed_status=\(status)"
-            )
-            return false
-        }
-
-        Preferences.keyboardShortcut = shortcut
-        log("preference keyboard_shortcut=\(shortcut?.displayValue ?? "none")")
-        return true
-    }
-
-    func setKeyboardShortcutRecording(_ isRecording: Bool) {
-        if isRecording {
-            globalHotKeyManager.suspend()
-            return
-        }
-
-        let status = globalHotKeyManager.replaceShortcut(
-            with: Preferences.keyboardShortcut
-        )
-        guard status != noErr else { return }
-
-        settingsWindowController?.reloadText()
-        log("shortcut_register resume_failed status=\(status) saved_shortcut_preserved=true")
     }
 
     private func pollLidOpenLock() {
-        let awake = currentCapsLockState && lastAppliedState == true && failedSleepState == nil
+        let awake = currentAwakeState && lastAppliedState == true && failedSleepState == nil
         let eligible = Preferences.lockOnLidOpen && Preferences.keepDisplayAwake && awake
-        lidOpenLockController.poll(closed: ClamshellStateReader.isClosed(), eligible: eligible,
-                                   locked: ScreenLock.isLocked(), now: Date())
+        lidOpenLockController.poll(
+            closed: ClamshellStateReader.isClosed(),
+            eligible: eligible,
+            locked: ScreenLock.isLocked(),
+            now: Date()
+        )
     }
 
     private func installPollingMonitor() {
         pollingTimer?.invalidate()
         let timer = Timer(timeInterval: 0.25, repeats: true) { [weak self] _ in
-            self?.applyCurrentCapsLockState(reason: "poll")
+            self?.applyCurrentAwakeState(reason: "poll")
             self?.refreshSettingsHeaderStatus()
             self?.pollLidOpenLock()
         }
@@ -1035,292 +588,37 @@ final class Capsomnia: NSObject, NSApplicationDelegate, NSMenuDelegate {
         log("polling_ready interval_ms=250 tolerance_ms=50")
     }
 
-    private func applyCurrentCapsLockState(reason: String, keyReleased: Bool = false) {
-        guard !isApplyingCapsLockState else {
-            log("\(reason) capslock_apply_reentry_skipped")
+    private func applyCurrentAwakeState(reason: String) {
+        guard !isApplyingAwakeState else {
             return
         }
-        isApplyingCapsLockState = true
-        defer { isApplyingCapsLockState = false }
-        ensureHIDCapsLockMonitor()
-        // While an auto-off toggle is being applied on the background queue,
-        // pause state application; the toggle's completion re-syncs afterward.
+        isApplyingAwakeState = true
+        defer { isApplyingAwakeState = false }
+
         if awakeControlState.isChanging {
             return
         }
 
-        let hadDedicatedModeError = dedicatedModeError
-        // Input assistance is optional. Its failure must not change awake mode
-        // or reset the running timer; keep retrying while normal controls run.
-        _ = ensureDedicatedCapsLockFilter(
-            promptForPermission: false,
-            reason: reason
-        )
-        defer {
-            if dedicatedModeError {
-                updateStatusError()
-            } else if hadDedicatedModeError {
-                syncStatusItemVisibility()
-            }
-        }
-
-        guard let physicalCapsLockOn = capsLockStateReader.currentState() else {
-            if pendingInputSourceRecoveryWorkItem != nil {
-                return
-            }
-            if !hasLoggedMissingCapsLockState {
-                log("\(reason) capslock_state_unavailable")
-                hasLoggedMissingCapsLockState = true
-            }
-            _ = evaluateAutoOff(capsLockOn: false, reason: "\(reason)_capslock_unavailable")
-            apply(capsLockOn: false, reason: "\(reason)_capslock_unavailable")
-            updateStatusError()
+        let awakeOn = currentAwakeState
+        if evaluateAutoOff(awakeOn: awakeOn, reason: reason) {
             return
         }
-
-        hasLoggedMissingCapsLockState = false
-        awakeControlState.observePhysicalCapsLock(physicalCapsLockOn)
-        let capsLockOn = syncSecureInputCapsLockOverride(
-            physicalCapsLockOn: physicalCapsLockOn,
-            reason: reason
-        )
-        if pendingInputSourceRecoveryWorkItem != nil, lastAppliedState == true {
-            return
-        }
-
-        if lastAppliedState == true, !capsLockOn {
-            if hidCapsLockMonitor.isPressed || keyReleased {
-                externalCapsLockOffGuardBypassUntil = Date().addingTimeInterval(
-                    userActionExternalGuardBypassInterval
-                )
-                cancelPendingCapsLockOff()
-                _ = evaluateAutoOff(capsLockOn: false, reason: "\(reason)_manual")
-                apply(capsLockOn: false, reason: "\(reason)_manual")
-                return
-            }
-            if ExternalCapsLockOffPolicy.shouldReassert(
-                preferenceEnabled: Preferences.ignoreExternalCapsLockOffWhileLidClosed,
-                sleepPreventionActive: true,
-                recentUserAction: Date() < externalCapsLockOffGuardBypassUntil,
-                autoOffInProgress: isAutoOffInProgress,
-                clamshellClosed: ClamshellStateReader.isClosed()
-            ) {
-                reassertCapsLockAfterExternalOff(reason: reason)
-                return
-            }
-            scheduleCapsLockOff(reason: reason)
-            return
-        }
-
-        cancelPendingCapsLockOff()
-        if evaluateAutoOff(capsLockOn: capsLockOn, reason: reason) {
-            // Auto-off fired: the toggle-off is now applying asynchronously.
-            return
-        }
-        apply(capsLockOn: capsLockOn, reason: reason)
+        apply(awakeOn: awakeOn, reason: reason)
     }
 
-    /// Re-assert Caps Lock after an external turn-off while the lid is
-    /// closed. Falls back to the normal turn-off path when the re-assert
-    /// fails, so a persistent failure can never wedge the app in a loop.
-    private func reassertCapsLockAfterExternalOff(reason: String) {
-        let result = SystemCapsLockController.set(true)
-        log(
-            "\(reason) external_capslock_off clamshell=closed"
-                + " reassert result=\(String(describing: result))"
-        )
-        guard result == .changed(to: true) else {
-            scheduleCapsLockOff(reason: reason)
-            return
-        }
-
-        apply(capsLockOn: true, reason: "\(reason)_external_off_reasserted")
-    }
-
-    private func scheduleCapsLockOff(reason: String) {
-        guard pendingCapsLockOffWorkItem == nil else { return }
-
-        log("\(reason) capslock=off debounce_ms=350")
-
-        let workItem = DispatchWorkItem { [weak self] in
-            guard let self else { return }
-            self.pendingCapsLockOffWorkItem = nil
-
-            guard self.capsLockStateReader.currentState() == false else {
-                return
-            }
-
-            if self.pendingInputSourceRecoveryWorkItem != nil,
-               self.lastAppliedState == true {
-                return
-            }
-
-            _ = self.evaluateAutoOff(capsLockOn: false, reason: "\(reason)_debounced")
-            self.apply(capsLockOn: false, reason: "\(reason)_debounced")
-        }
-
-        pendingCapsLockOffWorkItem = workItem
-        DispatchQueue.main.asyncAfter(
-            deadline: .now() + capsLockOffDebounceInterval,
-            execute: workItem
-        )
-    }
-
-    private func ensureDedicatedCapsLockFilter(
-        promptForPermission: Bool,
-        reason: String
-    ) -> Bool {
-        guard Preferences.dedicatedCapsLockMode else {
-            if dedicatedCapsLockFilter.state != .inactive {
-                dedicatedCapsLockFilter.stop()
-            }
-            dedicatedModeError = false
-            nextDedicatedModeRetryAt = .distantPast
-            return true
-        }
-
-        if dedicatedCapsLockFilter.isActive {
-            secureInputFocusMonitor.start()
-            dedicatedModeError = false
-            nextDedicatedModeRetryAt = .distantPast
-            return true
-        }
-
-        let now = Date()
-        guard promptForPermission || now >= nextDedicatedModeRetryAt else {
-            dedicatedModeError = true
-            return false
-        }
-
-        let state = dedicatedCapsLockFilter.start(
-            promptForPermission: promptForPermission
-        )
-        let isReady = state == .active
-        if isReady {
-            secureInputFocusMonitor.start()
-        }
-        dedicatedModeError = !isReady
-        nextDedicatedModeRetryAt = isReady
-            ? .distantPast
-            : now.addingTimeInterval(dedicatedModeRetryInterval)
-        log("\(reason) dedicated_caps_lock_filter=\(String(describing: state))")
-        return isReady
-    }
-
-    private func beginAwakeOperation(
-        _ operation: AwakeControlState.Operation, target: Bool, source: String
-    ) -> Bool {
-        guard awakeControlState.begin(operation, target: target) else { return false }
-        if !target {
-            Preferences.secureInputCapsLockOverrideActive = false
-            nextSecureInputCapsLockRetryAt = .distantPast
-        }
-        suppressInputSourceRecoveryForUserAction(reason: source)
-        return true
-    }
-
-    private func finishAwakeOperation(_ operation: AwakeControlState.Operation, failed: Bool) {
-        awakeControlState.finish(operation, failureState: failed ? currentCapsLockState : nil)
-    }
-
-    private func finishAwakeOperation(_ operation: AwakeControlState.Operation, toggleResult: CapsLockToggleResult) {
-        let failed: Bool
-        if case .changed = toggleResult { failed = false } else { failed = true }
-        finishAwakeOperation(operation, failed: failed)
-    }
-
-    private func setSecureInputCapsLockOverrideActive(_ active: Bool) {
-        awakeControlState.setSecureInputOverrideActive(active)
-        Preferences.secureInputCapsLockOverrideActive = active
-        nextSecureInputCapsLockRetryAt = .distantPast
-    }
-
-    /// Temporarily decouple the physical Caps Lock state from Capsomnia's
-    /// logical awake state while a secure text field owns Secure Event Input.
-    /// Returning `true` keeps sleep prevention and status UI logically on.
-    private func syncSecureInputCapsLockOverride(
-        physicalCapsLockOn: Bool,
-        reason: String
-    ) -> Bool {
-        let snapshot = SecureInputStateReader.snapshot()
-        let logicalCapsomniaActive = lastAppliedState == true
-            && !awakeControlState.secureInputOverrideSuppressedForExplicitOff
-        let action = SecureInputCapsLockPolicy.action(
-            dedicatedModeEnabled: Preferences.dedicatedCapsLockMode,
-            capsomniaActive: logicalCapsomniaActive,
-            overrideActive: awakeControlState.secureInputCapsLockOverrideActive,
-            snapshot: snapshot
-        )
-        switch action {
-        case .none:
-            return physicalCapsLockOn
-
-        case .activate, .keepActive:
-            if action == .keepActive, !physicalCapsLockOn {
-                return true
-            }
-            let now = Date()
-            guard now >= nextSecureInputCapsLockRetryAt else {
-                return action == .keepActive ? true : physicalCapsLockOn
-            }
-            cancelInputSourceRecovery()
-            let result = SystemCapsLockController.set(false)
-            let succeeded = result == .changed(to: false)
-            if succeeded {
-                setSecureInputCapsLockOverrideActive(true)
-            } else {
-                nextSecureInputCapsLockRetryAt = now.addingTimeInterval(helperRetryInterval)
-            }
-            log(
-                "\(reason) secure_input_capslock=off"
-                    + " action=\(action == .activate ? "activate" : "reassert")"
-                    + " succeeded=\(succeeded ? "true" : "false")"
-                    + " result=\(String(describing: result))"
-            )
-            return succeeded || action == .keepActive ? true : physicalCapsLockOn
-
-        case .restore:
-            let now = Date()
-            guard now >= nextSecureInputCapsLockRetryAt else { return true }
-            let result = SystemCapsLockController.set(true)
-            let succeeded = result == .changed(to: true)
-            if succeeded {
-                setSecureInputCapsLockOverrideActive(false)
-            } else {
-                nextSecureInputCapsLockRetryAt = now.addingTimeInterval(helperRetryInterval)
-            }
-            log(
-                "\(reason) secure_input_capslock=on action=restore"
-                    + " succeeded=\(succeeded ? "true" : "false")"
-                    + " result=\(String(describing: result))"
-            )
-            return true
-
-        case .deactivateWithoutRestore:
-            setSecureInputCapsLockOverrideActive(false)
-            log("\(reason) secure_input_capslock override=cleared_without_restore")
-            return physicalCapsLockOn
-        }
-    }
-
-    /// Hold the display-awake assertion exactly while the preference is on
-    /// and confirmed awake mode is active. Idempotent, so it is safe to call
-    /// from every apply pass.
     private func syncDisplayAwakeAssertion(
-        capsLockOn: Bool,
+        awakeOn: Bool,
         sleepPreventionConfirmed: Bool,
         reason: String
     ) {
         let shouldHold = KeepDisplayAwakePolicy.shouldHoldAssertion(
             preferenceEnabled: Preferences.keepDisplayAwake,
-            capsLockOn: capsLockOn,
+            capsLockOn: awakeOn,
             sleepPreventionConfirmed: sleepPreventionConfirmed
         )
         if !shouldHold {
-            // Restore while the display assertion is still active. Releasing
-            // it first can make the built-in panel unavailable under a closed lid.
             syncClosedLidDisplayDimming(
-                capsLockOn: capsLockOn,
+                awakeOn: awakeOn,
                 sleepPreventionConfirmed: sleepPreventionConfirmed,
                 reason: reason
             )
@@ -1341,20 +639,17 @@ final class Capsomnia: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
         if shouldHold {
             syncClosedLidDisplayDimming(
-                capsLockOn: capsLockOn,
+                awakeOn: awakeOn,
                 sleepPreventionConfirmed: sleepPreventionConfirmed,
                 reason: reason
             )
         }
     }
 
-    /// Runs the hotspot keep-alive timer exactly while the preference is on
-    /// and awake mode is active. Idempotent, so it is safe to call from every
-    /// apply pass.
-    private func syncHotspotKeepAlive(capsLockOn: Bool, reason: String) {
+    private func syncHotspotKeepAlive(awakeOn: Bool, reason: String) {
         let shouldRun = MobileHotspotKeepAlivePolicy.shouldRun(
             preferenceEnabled: Preferences.keepHotspotAlive,
-            capsLockOn: capsLockOn
+            capsLockOn: awakeOn
         )
         guard shouldRun != hotspotKeepAlive.isActive else { return }
         let succeeded = hotspotKeepAlive.setActive(shouldRun)
@@ -1370,27 +665,13 @@ final class Capsomnia: NSObject, NSApplicationDelegate, NSMenuDelegate {
         log("\(reason) built_in_display_crash_restore succeeded=\(restored ? "true" : "false")")
     }
 
-    private func restoreSavedSecureInputCapsLockIfNeeded(reason: String) {
-        guard Preferences.secureInputCapsLockOverrideActive else { return }
-        let result = SystemCapsLockController.set(true)
-        let succeeded = result == .changed(to: true)
-        if succeeded {
-            Preferences.secureInputCapsLockOverrideActive = false
-        }
-        log(
-            "\(reason) secure_input_capslock_crash_restore"
-                + " succeeded=\(succeeded ? "true" : "false")"
-                + " result=\(String(describing: result))"
-        )
-    }
-
     private func syncClosedLidDisplayDimming(
-        capsLockOn: Bool,
+        awakeOn: Bool,
         sleepPreventionConfirmed: Bool,
         reason: String
     ) {
         let modeCanDim = Preferences.keepDisplayAwake
-            && capsLockOn
+            && awakeOn
             && sleepPreventionConfirmed
             && displayAwakeAssertion.isActive
         let clamshellClosed = modeCanDim ? ClamshellStateReader.isClosed() : nil
@@ -1406,7 +687,7 @@ final class Capsomnia: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
         let shouldDim = ClosedLidDisplayDimmingPolicy.shouldDim(
             keepDisplayAwake: Preferences.keepDisplayAwake,
-            capsLockOn: capsLockOn,
+            capsLockOn: awakeOn,
             sleepPreventionConfirmed: sleepPreventionConfirmed,
             displayAwakeAssertionActive: displayAwakeAssertion.isActive,
             clamshellClosed: clamshellClosed
@@ -1425,31 +706,29 @@ final class Capsomnia: NSObject, NSApplicationDelegate, NSMenuDelegate {
         )
     }
 
-    private func apply(capsLockOn: Bool, reason: String) {
-        if !capsLockOn, closedLidDimmingController.isDimmed {
-            // Restore before the helper reenables system sleep. With a closed
-            // lid, waiting until after that transition can be too late.
+    private func apply(awakeOn: Bool, reason: String) {
+        if !awakeOn, closedLidDimmingController.isDimmed {
             syncClosedLidDisplayDimming(
-                capsLockOn: false,
+                awakeOn: false,
                 sleepPreventionConfirmed: false,
                 reason: reason
             )
         }
 
         let now = Date()
-        if failedSleepState == capsLockOn, now < nextSleepStateRetryAt {
+        if failedSleepState == awakeOn, now < nextSleepStateRetryAt {
             return
         }
 
-        if lastAppliedState == capsLockOn {
+        if lastAppliedState == awakeOn {
             if failedSleepState == nil, now < nextSleepStateVerificationAt {
                 syncDisplayAwakeAssertion(
-                    capsLockOn: capsLockOn,
+                    awakeOn: awakeOn,
                     sleepPreventionConfirmed: true,
                     reason: reason
                 )
-                syncHotspotKeepAlive(capsLockOn: capsLockOn, reason: reason)
-                evaluateDisplaySleepForClosedLid(capsLockOn: capsLockOn, reason: reason)
+                syncHotspotKeepAlive(awakeOn: awakeOn, reason: reason)
+                evaluateDisplaySleepForClosedLid(awakeOn: awakeOn, reason: reason)
                 return
             }
 
@@ -1458,77 +737,77 @@ final class Capsomnia: NSObject, NSApplicationDelegate, NSMenuDelegate {
                     log("\(reason) sleep_state_unavailable")
                     hasLoggedMissingSleepState = true
                 }
-                markSleepStateFailed(capsLockOn, at: now)
+                markSleepStateFailed(awakeOn, at: now)
                 return
             }
 
             hasLoggedMissingSleepState = false
-            if actualState == capsLockOn {
-                markSleepStateConfirmed(capsLockOn, at: now, reason: reason)
+            if actualState == awakeOn {
+                markSleepStateConfirmed(awakeOn, at: now, reason: reason)
                 return
             }
 
-            log("\(reason) sleep_state_drift expected=\(capsLockOn ? "on" : "off") actual=\(actualState ? "on" : "off")")
+            log("\(reason) sleep_state_drift expected=\(awakeOn ? "on" : "off") actual=\(actualState ? "on" : "off")")
         }
 
-        let mode = capsLockOn ? "on" : "off"
+        let mode = awakeOn ? "on" : "off"
         let result = runHelper(mode)
-        log("\(reason) capslock=\(mode) helper_status=\(result.status) stdout=\(result.stdout) stderr=\(result.stderr)")
+        log("\(reason) awake=\(mode) helper_status=\(result.status) stdout=\(result.stdout) stderr=\(result.stderr)")
 
         guard result.status == 0 else {
-            markSleepStateFailed(capsLockOn, at: now, resetVerification: false)
+            markSleepStateFailed(awakeOn, at: now, resetVerification: false)
             return
         }
 
-        lastAppliedState = capsLockOn
+        lastAppliedState = awakeOn
         let confirmedState = SleepStateReader.isDisabled()
-        guard confirmedState == Optional(capsLockOn) else {
+        guard confirmedState == Optional(awakeOn) else {
             hasLoggedMissingSleepState = confirmedState == nil
             log("\(reason) sleep_state_confirmation_failed expected=\(mode) actual=\(confirmedState.map { $0 ? "on" : "off" } ?? "unknown")")
-            markSleepStateFailed(capsLockOn, at: now)
+            markSleepStateFailed(awakeOn, at: now)
             return
         }
 
-        markSleepStateConfirmed(capsLockOn, at: now, reason: reason)
+        markSleepStateConfirmed(awakeOn, at: now, reason: reason)
     }
 
-    private func markSleepStateFailed(_ capsLockOn: Bool, at now: Date, resetVerification: Bool = true) {
-        failedSleepState = capsLockOn
+    private func markSleepStateFailed(_ awakeOn: Bool, at now: Date, resetVerification: Bool = true) {
+        failedSleepState = awakeOn
         nextSleepStateRetryAt = now.addingTimeInterval(helperRetryInterval)
         if resetVerification {
             nextSleepStateVerificationAt = nextSleepStateRetryAt
         }
         syncDisplayAwakeAssertion(
-            capsLockOn: capsLockOn,
+            awakeOn: awakeOn,
             sleepPreventionConfirmed: false,
             reason: "sleep_state_failed"
         )
-        syncHotspotKeepAlive(capsLockOn: capsLockOn, reason: "sleep_state_failed")
+        syncHotspotKeepAlive(awakeOn: awakeOn, reason: "sleep_state_failed")
         updateStatusError()
     }
 
-    private func markSleepStateConfirmed(_ capsLockOn: Bool, at now: Date, reason: String) {
-        lastConfirmedSleepState = capsLockOn
+    private func markSleepStateConfirmed(_ awakeOn: Bool, at now: Date, reason: String) {
+        lastConfirmedSleepState = awakeOn
         hasLoggedMissingSleepState = false
         failedSleepState = nil
         nextSleepStateRetryAt = .distantPast
         nextSleepStateVerificationAt = now.addingTimeInterval(sleepStateVerificationInterval)
         syncStatusItemVisibility()
         syncDisplayAwakeAssertion(
-            capsLockOn: capsLockOn,
+            awakeOn: awakeOn,
             sleepPreventionConfirmed: true,
             reason: reason
         )
-        syncHotspotKeepAlive(capsLockOn: capsLockOn, reason: reason)
-        evaluateDisplaySleepForClosedLid(capsLockOn: capsLockOn, reason: reason)
-        requestSystemSleepAfterAutoOffIfReady(capsLockOn: capsLockOn, reason: reason)
+        syncHotspotKeepAlive(awakeOn: awakeOn, reason: reason)
+        evaluateDisplaySleepForClosedLid(awakeOn: awakeOn, reason: reason)
+        requestSystemSleepAfterAutoOffIfReady(awakeOn: awakeOn, reason: reason)
     }
 
-    private func requestSystemSleepAfterAutoOffIfReady(capsLockOn: Bool, reason: String) {
+    private func requestSystemSleepAfterAutoOffIfReady(awakeOn: Bool, reason: String) {
         let wasPending = autoOffSleepCoordinator.isPending
         let clamshellClosed = ClamshellStateReader.isClosed()
-        if wasPending, capsLockOn {
-            log("\(reason) auto_off_sleep canceled=capslock_on")
+        if wasPending, awakeOn {
+            log("\(reason) auto_off_sleep canceled=awake_on")
         } else if wasPending, clamshellClosed != true {
             log("\(reason) auto_off_sleep canceled=lid_not_closed")
         } else if wasPending {
@@ -1536,7 +815,7 @@ final class Capsomnia: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
 
         guard let result = autoOffSleepCoordinator.requestSleepIfReady(
-            capsLockOn: capsLockOn, clamshellClosed: clamshellClosed
+            capsLockOn: awakeOn, clamshellClosed: clamshellClosed
         ) else {
             return
         }
@@ -1547,14 +826,14 @@ final class Capsomnia: NSObject, NSApplicationDelegate, NSMenuDelegate {
         )
     }
 
-    private func evaluateDisplaySleepForClosedLid(capsLockOn: Bool, reason: String) {
+    private func evaluateDisplaySleepForClosedLid(awakeOn: Bool, reason: String) {
         guard !Preferences.keepDisplayAwake else {
             didRequestDisplaySleepForClosedLid = false
             nextDisplaySleepRetryAt = .distantPast
             return
         }
 
-        guard capsLockOn else {
+        guard awakeOn else {
             didRequestDisplaySleepForClosedLid = false
             nextDisplaySleepRetryAt = .distantPast
             return
@@ -1608,28 +887,29 @@ final class Capsomnia: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     private func refreshSettingsHeaderStatus() {
-        let physical = capsLockStateReader.currentState()
-        awakeControlState.reconcileToggleFailure(physicalCapsLock: physical)
         settingsHeaderStatus = SettingsHeaderStatus.resolve(
             confirmed: lastConfirmedSleepState,
-            hasError: physical == nil || dedicatedModeError || failedSleepState != nil || awakeControlState.failedTogglePhysicalState != nil,
+            hasError: failedSleepState != nil,
             changing: awakeControlState.isChanging,
             previous: settingsHeaderStatus
         )
         settingsWindowController?.updateHeaderStatus(settingsHeaderStatus)
     }
 
-    private func updateStatus(capsLockOn: Bool) {
+    private func updateStatus(awakeOn: Bool) {
         refreshSettingsHeaderStatus()
         guard let button = statusItem?.button else { return }
         let strings = AppStrings.current()
-        button.image = capsLockOn ? onImage : offImage
-        button.toolTip = capsLockOn ? strings.tooltipOn : strings.tooltipOff
+        button.image = MenuBarIcon.make(
+            style: Preferences.menuBarIconStyle,
+            state: awakeOn ? .on : .off
+        )
+        button.toolTip = awakeOn ? strings.tooltipOn : strings.tooltipOff
     }
 
-    private func refreshStatus(capsLockOn: Bool) {
-        if failedSleepState == nil, !dedicatedModeError {
-            updateStatus(capsLockOn: capsLockOn)
+    private func refreshStatus(awakeOn: Bool) {
+        if failedSleepState == nil {
+            updateStatus(awakeOn: awakeOn)
         } else {
             updateStatusError()
         }
@@ -1641,11 +921,11 @@ final class Capsomnia: NSObject, NSApplicationDelegate, NSMenuDelegate {
             installStatusItem()
         }
         guard let button = statusItem?.button else { return }
-        button.image = errorImage
-        let strings = AppStrings.current()
-        button.toolTip = dedicatedModeError && failedSleepState == nil
-            ? strings.tooltipDedicatedPermission
-            : strings.tooltipError
+        button.image = MenuBarIcon.make(
+            style: Preferences.menuBarIconStyle,
+            state: .error
+        )
+        button.toolTip = AppStrings.current().tooltipError
     }
 
     private func runHelper(_ mode: String) -> (status: Int32, stdout: String, stderr: String) {
@@ -1659,9 +939,8 @@ final class Capsomnia: NSObject, NSApplicationDelegate, NSMenuDelegate {
         for signalNumber in [SIGINT, SIGTERM] {
             let source = DispatchSource.makeSignalSource(signal: signalNumber, queue: .main)
             source.setEventHandler { [weak self] in
-                self?.dedicatedCapsLockFilter.stop()
-                self?.secureInputFocusMonitor.stop()
-                Preferences.secureInputCapsLockOverrideActive = false
+                self?.isAwakeEnabled = false
+                Preferences.awakeEnabled = false
                 let result = self?.runHelper("off")
                 self?.log(
                     "signal=\(signalNumber) restore_off helper_status=\(result?.status ?? -1) "
@@ -1695,7 +974,6 @@ final class Capsomnia: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
     }
 }
-
 
 // MARK: - Local CLI control
 extension Capsomnia {
@@ -1736,10 +1014,7 @@ extension Capsomnia {
             fail("A power operation is already in progress. Check status before trying again."); return
         }
         if args == ["on"] || args == ["off"] || args == ["toggle"] {
-            guard capsLockStateReader.currentState() != nil else {
-                fail("Caps Lock state is unavailable."); return
-            }
-            let target = args[0] == "toggle" ? !currentCapsLockState : args[0] == "on"
+            let target = args[0] == "toggle" ? !currentAwakeState : args[0] == "on"
             requestControlState(target, reply: reply)
             return
         }
@@ -1751,16 +1026,13 @@ extension Capsomnia {
             return
         }
         if args == ["timer", "cancel"] {
-            guard capsLockStateReader.currentState() != nil else {
-                fail("Caps Lock state is unavailable."); return
-            }
-            if currentCapsLockState { sessionTimer.cancel() } else { sessionTimer.reset() }
+            if currentAwakeState { sessionTimer.cancel() } else { sessionTimer.reset() }
             updateStatusMenuControls()
             settingsWindowController?.reloadText()
             succeed(controlTimerStatus()); return
         }
         if args == ["timer", "restart"] {
-            guard currentCapsLockState, sessionTimer.deadline != nil else {
+            guard currentAwakeState, sessionTimer.deadline != nil else {
                 fail("There is no running timer. Use cpsm timer set <duration>."); return
             }
             restartAutoOff()
@@ -1783,21 +1055,18 @@ extension Capsomnia {
         timerSeconds: TimeInterval? = nil,
         reply: @escaping (ControlResponse) -> Void
     ) {
-        if target {
-            _ = ensureDedicatedCapsLockFilter(promptForPermission: false, reason: "cli")
-        }
-        guard beginAwakeOperation(.cli, target: target, source: "cli") else {
+        guard awakeControlState.begin(.cli, target: target) else {
             reply(ControlResponse(ok: false, error: "A power operation is already in progress. Check status before trying again."))
             return
         }
         ExplicitAwakeCommand.run(
             target: target,
-            setCapsLock: { value, completion in
-                self.capsLockToggleCoordinator.requestSet(value, completion: completion)
+            setCapsLock: { [weak self] value, completion in
+                self?.isAwakeEnabled = value
+                Preferences.awakeEnabled = value
+                completion(.changed(to: value))
             },
             synchronize: { value in
-                // Refresh the explicit-action bypass after asynchronous HID work.
-                self.suppressInputSourceRecoveryForUserAction(reason: "cli")
                 if let timerSeconds {
                     self.sessionTimer.set(seconds: timerSeconds, now: Date())
                 }
@@ -1806,13 +1075,13 @@ extension Capsomnia {
                 )
                 self.nextSleepStateRetryAt = .distantPast
                 self.nextSleepStateVerificationAt = .distantPast
-                self.apply(capsLockOn: value, reason: "cli")
+                self.apply(awakeOn: value, reason: "cli")
                 return self.failedSleepState == nil && SleepStateReader.isDisabled() == value
             },
-            readCapsLock: { self.capsLockStateReader.currentState() },
+            readCapsLock: { self.currentAwakeState },
             sleep: { SystemSleepRequester.request() },
             completion: { result in
-                self.finishAwakeOperation(.cli, failed: (try? result.get()) == nil)
+                self.awakeControlState.finish(.cli, failureState: (try? result.get()) == nil ? self.currentAwakeState : nil)
                 self.refreshSettingsHeaderStatus()
                 self.updateStatusMenuControls()
                 self.settingsWindowController?.reloadText()
@@ -1827,16 +1096,12 @@ extension Capsomnia {
     }
 
     private func controlStatus(sleepRequested: Bool = false) -> JSONValue {
-        let physicalCapsLock = capsLockStateReader.currentState()
-        return .object([
+        .object([
             "app_running": .bool(true),
             "app_version": .string(Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "development"),
             "app_path": .string(Bundle.main.bundlePath),
-            "caps_lock": awakeControlState.secureInputCapsLockOverrideActive
-                ? .bool(true)
-                : physicalCapsLock.map(JSONValue.bool) ?? .null,
-            "caps_lock_physical": physicalCapsLock.map(JSONValue.bool) ?? .null,
-            "secure_input_caps_lock_override": .bool(awakeControlState.secureInputCapsLockOverrideActive),
+            "awake_enabled": .bool(currentAwakeState),
+            "caps_lock": .bool(currentAwakeState),
             "sleep_disabled": SleepStateReader.isDisabled().map(JSONValue.bool) ?? .null,
             "sleep_requested": .bool(sleepRequested),
             "timer": controlTimerStatus()
@@ -1884,16 +1149,12 @@ extension Capsomnia {
 
     private func controlSettings() -> [String: JSONValue] {
         [
-            "dedicated-caps-lock-mode": .bool(Preferences.dedicatedCapsLockMode),
-            "show-menu-bar-icon": .bool(Preferences.showMenuBarIcon),
+            "menu-bar-icon-style": .string(Preferences.menuBarIconStyle.rawValue),
             "language": .string(Preferences.language.rawValue),
             "launch-at-login": .bool(Preferences.launchAtLogin),
             "keep-display-awake": .bool(Preferences.keepDisplayAwake),
             "keep-hotspot-alive": .bool(Preferences.keepHotspotAlive),
-            "ignore-external-caps-lock-off-while-lid-closed": .bool(Preferences.ignoreExternalCapsLockOffWhileLidClosed),
-            "auto-off-minutes": .number(Double(Preferences.autoOffMinutes)),
-            "automatic-update-checks": .bool(Preferences.automaticUpdateChecks),
-            "shortcut": Preferences.keyboardShortcut.map { .string($0.displayValue) } ?? .null
+            "auto-off-minutes": .number(Double(Preferences.autoOffMinutes))
         ]
     }
 
@@ -1905,6 +1166,13 @@ extension Capsomnia {
             setLanguage(language)
             return
         }
+        if key == "menu-bar-icon-style" {
+            guard let style = MenuBarIconStyle(rawValue: value) else {
+                throw ExplicitAwakeCommand.Failure("Icon style must be bolt, cup, sunMoon, eye or circle.")
+            }
+            setMenuBarIconStyle(style)
+            return
+        }
         if key == "auto-off-minutes" {
             guard let minutes = Int(value), (0...AutoOffPreset.maxCustomMinutes).contains(minutes) else {
                 throw ExplicitAwakeCommand.Failure("auto-off-minutes must be 0...1440.")
@@ -1912,40 +1180,26 @@ extension Capsomnia {
             setAutoOffMinutes(minutes, preserveSessionOverride: true)
             return
         }
-        if key == "shortcut" {
-            throw ExplicitAwakeCommand.Failure("Shortcut registration is available only in the app settings.")
-        }
         guard let enabled = ControlInput.boolean(value) else {
             throw ExplicitAwakeCommand.Failure("Use on/off or true/false for a boolean setting.")
         }
         switch key {
-        case "dedicated-caps-lock-mode":
-            setDedicatedCapsLockMode(enabled)
-            if dedicatedModeError {
-                throw ExplicitAwakeCommand.Failure("Setting saved, but capitalization prevention is unavailable. Check Accessibility permission. Awake mode and timers remain available.")
-            }
-        case "show-menu-bar-icon": setShowMenuBarIcon(enabled)
         case "launch-at-login": try setLaunchAtLogin(enabled)
         case "keep-display-awake": setKeepDisplayAwake(enabled)
         case "keep-hotspot-alive": setKeepHotspotAlive(enabled)
-        case "ignore-external-caps-lock-off-while-lid-closed": setIgnoreExternalCapsLockOffWhileLidClosed(enabled)
-        case "automatic-update-checks": setAutomaticUpdateChecks(enabled)
         default: throw ExplicitAwakeCommand.Failure("Unknown setting. Run cpsm settings get.")
         }
     }
 
     private func controlDoctor() -> JSONValue {
         let helperExists = FileManager.default.isExecutableFile(atPath: helperPath)
-        let capsLock = capsLockStateReader.currentState()
         let sleepDisabled = SleepStateReader.isDisabled()
         var issues: [JSONValue] = []
         if !helperExists { issues.append(.string("Privileged helper missing. Install the Capsomnia app package.")) }
-        if capsLock == nil { issues.append(.string("Caps Lock state is unavailable.")) }
         if sleepDisabled == nil { issues.append(.string("Sleep prevention state is unavailable.")) }
-        if let capsLock, let sleepDisabled, capsLock != sleepDisabled {
-            issues.append(.string("Caps Lock and sleep prevention are not synchronized."))
+        if let sleepDisabled, currentAwakeState != sleepDisabled {
+            issues.append(.string("Awake mode and sleep prevention are not synchronized."))
         }
-        if dedicatedModeError { issues.append(.string("Capitalization prevention is unavailable. Check Accessibility permission.")) }
         return .object([
             "healthy": .bool(issues.isEmpty), "issues": .array(issues),
             "helper_available": .bool(helperExists), "status": controlStatus(),

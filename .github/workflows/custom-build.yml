@@ -1,0 +1,47 @@
+name: Custom Build & Test
+
+on:
+  push:
+    branches:
+      - 'custom/**'
+    paths:
+      - 'Sources/**'
+      - 'Tests/**'
+      - 'Vendor/**'
+      - 'Package.swift'
+      - 'resources/**'
+      - 'scripts/build-app.sh'
+      - '.github/workflows/custom-build.yml'
+  pull_request:
+    branches:
+      - 'custom/**'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build-and-test:
+    name: Build & Test Custom macOS App
+    runs-on: macos-15
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Run Swift test suite
+        run: swift test
+
+      - name: Build release Capsomnia.app
+        run: ./scripts/build-app.sh
+
+      - name: Package Capsomnia.app as zip
+        run: |
+          ditto -c -k --sequesterRsrc --keepParent dist/Capsomnia.app Capsomnia-custom-macos.zip
+          ls -lh Capsomnia-custom-macos.zip
+
+      - name: Upload macOS app artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: Capsomnia-custom-macos
+          path: Capsomnia-custom-macos.zip
+          retention-days: 30

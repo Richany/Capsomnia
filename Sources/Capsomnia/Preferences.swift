@@ -1,6 +1,8 @@
 import Foundation
 
 private enum PreferenceKey {
+    static let awakeEnabled = "AwakeEnabled"
+    static let menuBarIconStyle = "MenuBarIconStyle"
     static let lockOnLidOpen = "LockOnLidOpen"
     static let lastLidOpenLock = "LastLidOpenLock"
     static let dedicatedCapsLockMode = "DedicatedCapsLockMode"
@@ -31,6 +33,8 @@ enum Preferences {
 
     static func registerDefaults() {
         defaults.register(defaults: [
+            PreferenceKey.awakeEnabled: false,
+            PreferenceKey.menuBarIconStyle: MenuBarIconStyle.bolt.rawValue,
             PreferenceKey.dedicatedCapsLockMode: false,
             PreferenceKey.secureInputCapsLockOverrideActive: false,
             PreferenceKey.showMenuBarIcon: true,
@@ -43,8 +47,21 @@ enum Preferences {
             PreferenceKey.autoOffMinutes: 0,
             PreferenceKey.didCompleteInitialSetup: false,
             PreferenceKey.forceWelcomeOnNextLaunch: false,
-            PreferenceKey.automaticUpdateChecks: true
+            PreferenceKey.automaticUpdateChecks: false
         ])
+    }
+
+    static var awakeEnabled: Bool {
+        get { defaults.bool(forKey: PreferenceKey.awakeEnabled) }
+        set { defaults.set(newValue, forKey: PreferenceKey.awakeEnabled) }
+    }
+
+    static var menuBarIconStyle: MenuBarIconStyle {
+        get {
+            MenuBarIconStyle(rawValue: defaults.string(forKey: PreferenceKey.menuBarIconStyle) ?? "")
+                ?? .bolt
+        }
+        set { defaults.set(newValue.rawValue, forKey: PreferenceKey.menuBarIconStyle) }
     }
 
     static var dedicatedCapsLockMode: Bool {

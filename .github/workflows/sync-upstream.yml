@@ -1,0 +1,134 @@
+name: Daily Upstream Sync & Check
+
+on:
+  schedule:
+    # Daily at 02:00 UTC (10:00 Beijing Time)
+    - cron: '0 2 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  issues: write
+
+jobs:
+  check-upstream:
+    name: Sync main & Check upstream updates
+    runs-on: ubuntu-latest
+    env:
+      UPSTREAM_REPO: fuji-mak/Capsomnia
+      CUSTOM_BRANCH: custom/menu-bar-only
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Fetch upstream and sync main branch
+        id: sync
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+
+          git remote add upstream "https://github.com/${UPSTREAM_REPO}.git"
+          git fetch upstream main --tags
+          git fetch origin main "${CUSTOM_BRANCH}"
+
+          # 1. Fast-forward origin/main to match upstream/main automatically
+          git checkout -B main origin/main
+          MAIN_BEHIND=$(git rev-list --count main..upstream/main)
+          if [ "$MAIN_BEHIND" -gt 0 ]; then
+            git merge --ff-only upstream/main
+            git push origin main
+            echo "main_synced=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "main_synced=false" >> "$GITHUB_OUTPUT"
+          fi
+
+          # 2. Check how many upstream commits custom branch is behind
+          CUSTOM_BEHIND=$(git rev-list --count "origin/${CUSTOM_BRANCH}..upstream/main")
+          UPSTREAM_SHA=$(git rev-parse --short upstream/main)
+          LATEST_TAG=$(git describe --tags --abbrev=0 upstream/main 2>/dev/null || echo "none")
+          echo "behind_count=${CUSTOM_BEHIND}" >> "$GITHUB_OUTPUT"
+          echo "upstream_sha=${UPSTREAM_SHA}" >> "$GITHUB_OUTPUT"
+          echo "latest_tag=${LATEST_TAG}" >> "$GITHUB_OUTPUT"
+
+          if [ "$CUSTOM_BEHIND" -eq 0 ]; then
+            echo "Custom branch ${CUSTOM_BRANCH} is already up to date with upstream/main (${UPSTREAM_SHA})."
+            exit 0
+          fi
+
+          # 3. Collect commit summary and run a dry-run merge to detect conflicts
+          git log --oneline --no-decorate -n 30 "origin/${CUSTOM_BRANCH}..upstream/main" > /tmp/upstream_commits.txt
+
+          git checkout -B dry-run-merge "origin/${CUSTOM_BRANCH}"
+          set +e
+          git merge --no-commit --no-ff upstream/main > /tmp/merge_output.txt 2>&1
+          MERGE_EXIT=$?
+          set -e
+
+          if [ "$MERGE_EXIT" -eq 0 ]; then
+            echo "merge_status=clean" >> "$GITHUB_OUTPUT"
+            echo "" > /tmp/conflict_files.txt
+          else
+            echo "merge_status=conflict" >> "$GITHUB_OUTPUT"
+            git diff --name-only --diff-filter=U > /tmp/conflict_files.txt
+          fi
+          git merge --abort 2>/dev/null || true
+
+      - name: Create or update upstream update reminder issue
+        if: steps.sync.outputs.behind_count != '0'
+        run: |
+          UPSTREAM_SHA="${{ steps.sync.outputs.upstream_sha }}"
+          LATEST_TAG="${{ steps.sync.outputs.latest_tag }}"
+          BEHIND_COUNT="${{ steps.sync.outputs.behind_count }}"
+          MERGE_STATUS="${{ steps.sync.outputs.merge_status }}"
+          MAIN_SYNCED="${{ steps.sync.outputs.main_synced }}"
+
+          ISSUE_TITLE="[上游更新提醒] fuji-mak/Capsomnia 有新提交可供同步"
+
+          {
+            echo "## 上游更新摘要"
+            echo ""
+            echo "- **上游仓库**：https://github.com/${UPSTREAM_REPO}"
+            echo "- **上游最新提交**：\`${UPSTREAM_SHA}\`（最新标签：\`${LATEST_TAG}\`）"
+            echo "- **领先当前定制分支 (\`${CUSTOM_BRANCH}\`)**：**${BEHIND_COUNT}** 个提交"
+            if [ "$MAIN_SYNCED" = "true" ]; then
+              echo "- **本仓库 \`main\` 分支**：✅ 已自动同步至上游最新提交"
+            else
+              echo "- **本仓库 \`main\` 分支**：已是上游最新提交"
+            fi
+            echo ""
+            if [ "$MERGE_STATUS" = "clean" ]; then
+              echo "### 试合并检测结果：✅ 零冲突"
+              echo "本次上游更新未触及定制改动冲突区，可直接合并测试。"
+            else
+              echo "### 试合并检测结果：⚠️ 存在文件冲突（需人工/AI 审阅后合并）"
+              echo "以下文件存在冲突，为防止覆盖「去 Caps Lock / 定制图标」逻辑，已暂停自动合并："
+              echo '```text'
+              cat /tmp/conflict_files.txt
+              echo '```'
+            fi
+            echo ""
+            echo "### 上游新增提交列表（最多显示最近 30 条）"
+            echo '```text'
+            cat /tmp/upstream_commits.txt
+            echo '```'
+            echo ""
+            echo "### 本地同步步骤"
+            echo '```sh'
+            echo "git fetch origin && git fetch upstream"
+            echo "git checkout ${CUSTOM_BRANCH}"
+            echo "git merge upstream/main"
+            echo "swift test && ./scripts/build-app.sh"
+            echo '```'
+          } > /tmp/issue_body.md
+
+          EXISTING_ISSUE=$(gh issue list --state open --search "\"${ISSUE_TITLE}\" in:title" --json number --jq '.[0].number // empty')
+          if [ -n "$EXISTING_ISSUE" ]; then
+            gh issue edit "$EXISTING_ISSUE" --body-file /tmp/issue_body.md
+            echo "Updated existing reminder issue #${EXISTING_ISSUE}."
+          else
+            gh issue create --title "$ISSUE_TITLE" --body-file /tmp/issue_body.md
+            echo "Created new reminder issue."
+          fi

@@ -18,8 +18,7 @@ enum SettingsHeaderStatus {
 
 final class SettingsWindowController: NSWindowController, NSWindowDelegate {
     private static let settingsContentWidth: CGFloat = 400
-    private static let advancedContentWidth: CGFloat = 920
-    private static let advancedColumnSpacing: CGFloat = 20
+    private static let advancedContentWidth: CGFloat = 420
 
     private let headerIcon = NSImageView()
     private var headerStatus = SettingsHeaderStatus.error
@@ -28,8 +27,6 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
     private let advancedHeader = NSView()
     private let advancedTitleLabel = brandLabel(size: 20, weight: .bold, color: Brand.text)
     private let backButton = NSButton()
-    private let toolsDownloadButton = DisclosureButton(symbolName: "arrow.down.to.line", height: 44)
-    private let supportButton = NSButton()
 
     private var explainerCard = NSView()
     private let explainerOnTitle = brandLabel(size: 13, weight: .semibold, color: Brand.text)
@@ -39,13 +36,16 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
 
     private let preferencesHeading = brandLabel(size: 11, weight: .semibold, color: Brand.textFaint)
 
-    private let dedicatedCapsLockModeTitle = brandLabel(size: 13, weight: .medium, color: Brand.text)
-    private let dedicatedCapsLockModeDesc = brandLabel(size: 12, color: Brand.textDim, wraps: true)
-    private let dedicatedCapsLockModeToggle = LEDToggle(isOn: Preferences.dedicatedCapsLockMode)
+    private let awakeSwitchTitle = brandLabel(size: 14, weight: .semibold, color: Brand.text)
+    private let awakeSwitchDesc = brandLabel(size: 12, color: Brand.textDim, wraps: true)
+    private let awakeSwitchToggle = LEDToggle(isOn: Preferences.awakeEnabled)
 
-    private let menuBarTitle = brandLabel(size: 13, weight: .medium, color: Brand.text)
-    private let menuBarDesc = brandLabel(size: 12, color: Brand.textDim, wraps: true)
-    private let menuBarToggle = LEDToggle(isOn: Preferences.showMenuBarIcon)
+    private let iconStyleTitle = brandLabel(size: 13, weight: .medium, color: Brand.text)
+    private let iconStyleDesc = brandLabel(size: 12, color: Brand.textDim, wraps: true)
+    private let iconStylePopUp = LanguagePopUpButton(
+        items: MenuBarIconStyle.allCases.map { (title: $0.displayName(), value: $0.rawValue) },
+        selected: Preferences.menuBarIconStyle.rawValue
+    )
 
     private let languageTitle = brandLabel(size: 13, weight: .medium, color: Brand.text)
     private let languagePopUp = LanguagePopUpButton(
@@ -93,167 +93,76 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
     private let keepHotspotAliveToggle = LEDToggle(
         isOn: Preferences.keepHotspotAlive
     )
-    private let externalCapsLockOffTitle = brandLabel(
-        size: 13,
-        weight: .medium,
-        color: Brand.text
-    )
-    private let externalCapsLockOffDesc = brandLabel(
-        size: 12,
-        color: Brand.textDim,
-        wraps: true
-    )
-    private let externalCapsLockOffToggle = LEDToggle(
-        isOn: Preferences.ignoreExternalCapsLockOffWhileLidClosed
-    )
-    private let hideIndicatorTitle = brandLabel(
-        size: 13,
-        weight: .medium,
-        color: Brand.text
-    )
-    private let hideIndicatorDesc = brandLabel(
-        size: 12,
-        color: Brand.textDim,
-        wraps: true
-    )
-    private let hideIndicatorRestartNote = brandLabel(
-        size: 12,
-        color: Brand.led,
-        wraps: true
-    )
-    // The real value arrives through capsLockIndicatorStateProvider in
-    // updateValues(); property initializers run before init parameters exist.
-    private let hideIndicatorToggle = LEDToggle(isOn: false)
-    private let automaticUpdateChecksTitle = brandLabel(
-        size: 13,
-        weight: .medium,
-        color: Brand.text
-    )
-    private let automaticUpdateChecksDesc = brandLabel(
-        size: 12,
-        color: Brand.textDim,
-        wraps: true
-    )
-    private let automaticUpdateChecksToggle = LEDToggle(
-        isOn: Preferences.automaticUpdateChecks
-    )
 
-    private let updateHeading = brandLabel(size: 11, weight: .semibold, color: Brand.textFaint)
-    private let updateVersionLabel = brandLabel(size: 13, weight: .semibold, color: Brand.led, wraps: true)
-    private let updateCurrentVersionLabel = brandLabel(size: 11, color: Brand.textDim, wraps: true)
-    private let updateButton = LEDButton(height: 30)
-    private let releaseNotesButton = NSButton()
-    private let updateVersionRow = NSStackView()
-    private let updateActionRow = NSStackView()
-    private var updateCard = NSView()
-    private let updateCardStack = NSStackView()
-    private var automaticUpdateChecksRow = NSView()
-    private let updateDivider = brandDivider()
-    private var updateRowWidthConstraints: [NSLayoutConstraint] = []
-    private var updateCardWidthConstraint: NSLayoutConstraint?
-    private var availableUpdateVersion: String?
-    private let currentVersion: String
-    private let onUpdate: (String) -> Void
-    private let onReleaseNotes: (String) -> Void
-    private let onToolsDownload: () -> Void
-    private let onSupport: () -> Void
     private let autoOffDescriptionProvider: () -> String?
-
-    private let shortcutHeading = brandLabel(
-        size: 11,
-        weight: .semibold,
-        color: Brand.textFaint
-    )
-    private let shortcutDesc = brandLabel(size: 12, color: Brand.textDim, wraps: true)
-    private let shortcutRecorder = ShortcutRecorderButton(
-        placeholder: "",
-        recording: "",
-        action: "",
-        registrationFailed: ""
-    )
-
     private let doneButton = LEDButton()
 
     private let rootStack = NSStackView()
     private let bodyStack = NSStackView()
-    private let advancedColumns = NSStackView()
-    private let advancedLeftColumn = NSStackView()
-    private let advancedRightColumn = NSStackView()
-    private let advancedRightSpacer = NSView()
+    private var awakeCard = NSView()
     private var preferencesCard = NSView()
     private var keepDisplayAwakeCard = NSView()
     private var systemCard = NSView()
-    private var shortcutCard = NSView()
     private var autoOffCard = NSView()
     private var initialPreferencesLayoutConstraints: [NSLayoutConstraint] = []
     private var settingsLayoutConstraints: [NSLayoutConstraint] = []
     private var advancedSettingsLayoutConstraints: [NSLayoutConstraint] = []
 
-    private let onDedicatedCapsLockModeChange: (Bool) -> Void
-    private let onShowMenuBarIconChange: (Bool) -> Void
+    private let onAwakeEnabledChange: (Bool) -> Void
+    private let awakeEnabledProvider: () -> Bool
+    private let onMenuBarIconStyleChange: (MenuBarIconStyle) -> Void
     private let onLanguageChange: (AppLanguage) -> Void
     private let onLaunchAtLoginChange: (Bool) -> Void
     private let onKeepDisplayAwakeChange: (Bool) -> Void
     private let onKeepHotspotAliveChange: (Bool) -> Void
-    private let onIgnoreExternalCapsLockOffWhileLidClosedChange: (Bool) -> Void
-    private let onHideCapsLockIndicatorChange: (Bool) -> Void
-    private let capsLockIndicatorStateProvider: () -> CapsLockIndicatorDisplayState
     private let onAutoOffMinutesChange: (Int) -> Void
     private let onAutoOffRestart: () -> Void
     private let autoOffDisplayProvider: () -> AutoOffDisplayState
-    private let onKeyboardShortcutChange: (KeyboardShortcut?) -> Bool
-    private let onKeyboardShortcutRecordingChange: (Bool) -> Void
-    private let onAutomaticUpdateChecksChange: (Bool) -> Void
     private let onFinishInitialSetup: () -> Void
     private var page: SettingsPage = .settings
 
     init(
-        onDedicatedCapsLockModeChange: @escaping (Bool) -> Void,
-        onShowMenuBarIconChange: @escaping (Bool) -> Void,
+        onAwakeEnabledChange: @escaping (Bool) -> Void = { _ in },
+        awakeEnabledProvider: @escaping () -> Bool = { Preferences.awakeEnabled },
+        onMenuBarIconStyleChange: @escaping (MenuBarIconStyle) -> Void = { _ in },
+        onDedicatedCapsLockModeChange: @escaping (Bool) -> Void = { _ in },
+        onShowMenuBarIconChange: @escaping (Bool) -> Void = { _ in },
         onLanguageChange: @escaping (AppLanguage) -> Void,
         onLaunchAtLoginChange: @escaping (Bool) -> Void,
         onKeepDisplayAwakeChange: @escaping (Bool) -> Void,
         onKeepHotspotAliveChange: @escaping (Bool) -> Void,
-        onIgnoreExternalCapsLockOffWhileLidClosedChange: @escaping (Bool) -> Void,
-        onHideCapsLockIndicatorChange: @escaping (Bool) -> Void,
-        capsLockIndicatorStateProvider: @escaping () -> CapsLockIndicatorDisplayState,
+        onIgnoreExternalCapsLockOffWhileLidClosedChange: @escaping (Bool) -> Void = { _ in },
+        onHideCapsLockIndicatorChange: @escaping (Bool) -> Void = { _ in },
+        capsLockIndicatorStateProvider: @escaping () -> CapsLockIndicatorDisplayState = {
+            CapsLockIndicatorDisplayState(hidden: false, restartPending: false)
+        },
         onAutoOffMinutesChange: @escaping (Int) -> Void,
         onAutoOffRestart: @escaping () -> Void,
         autoOffDisplayProvider: @escaping () -> AutoOffDisplayState,
-        onKeyboardShortcutChange: @escaping (KeyboardShortcut?) -> Bool,
-        onKeyboardShortcutRecordingChange: @escaping (Bool) -> Void,
-        onAutomaticUpdateChecksChange: @escaping (Bool) -> Void,
+        onKeyboardShortcutChange: @escaping (KeyboardShortcut?) -> Bool = { _ in true },
+        onKeyboardShortcutRecordingChange: @escaping (Bool) -> Void = { _ in },
+        onAutomaticUpdateChecksChange: @escaping (Bool) -> Void = { _ in },
         onFinishInitialSetup: @escaping () -> Void,
         currentVersion: String = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "0",
         onUpdate: @escaping (String) -> Void = { _ in },
         onReleaseNotes: @escaping (String) -> Void = { _ in },
         onToolsDownload: @escaping () -> Void = {},
-        onSupport: @escaping () -> Void = { NSWorkspace.shared.open(supportURL) },
+        onSupport: @escaping () -> Void = {},
         autoOffDescriptionProvider: @escaping () -> String? = { nil },
         onLidOpenLockChange: @escaping (Bool) -> Void = { _ in }
     ) {
-        self.onDedicatedCapsLockModeChange = onDedicatedCapsLockModeChange
-        self.onShowMenuBarIconChange = onShowMenuBarIconChange
+        self.onAwakeEnabledChange = onAwakeEnabledChange
+        self.awakeEnabledProvider = awakeEnabledProvider
+        self.onMenuBarIconStyleChange = onMenuBarIconStyleChange
         self.onLanguageChange = onLanguageChange
         self.onLaunchAtLoginChange = onLaunchAtLoginChange
         self.onKeepDisplayAwakeChange = onKeepDisplayAwakeChange
         self.onKeepHotspotAliveChange = onKeepHotspotAliveChange
-        self.onIgnoreExternalCapsLockOffWhileLidClosedChange = onIgnoreExternalCapsLockOffWhileLidClosedChange
-        self.onHideCapsLockIndicatorChange = onHideCapsLockIndicatorChange
-        self.capsLockIndicatorStateProvider = capsLockIndicatorStateProvider
         self.onAutoOffMinutesChange = onAutoOffMinutesChange
         self.onAutoOffRestart = onAutoOffRestart
         self.autoOffDisplayProvider = autoOffDisplayProvider
-        self.onKeyboardShortcutChange = onKeyboardShortcutChange
-        self.onKeyboardShortcutRecordingChange = onKeyboardShortcutRecordingChange
-        self.onAutomaticUpdateChecksChange = onAutomaticUpdateChecksChange
         self.onFinishInitialSetup = onFinishInitialSetup
-        self.currentVersion = currentVersion
-        self.onUpdate = onUpdate
-        self.onReleaseNotes = onReleaseNotes
         self.onLidOpenLockChange = onLidOpenLockChange
-        self.onToolsDownload = onToolsDownload
-        self.onSupport = onSupport
         self.autoOffDescriptionProvider = autoOffDescriptionProvider
 
         let window = NSWindow(
@@ -284,6 +193,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
 
     func reloadText() {
         let strings = AppStrings.current()
+        let isAwake = awakeEnabledProvider()
 
         let isInitialSetup = page == .initialPreferences
         let isAdvancedSettings = page == .advancedSettings
@@ -303,18 +213,26 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
         explainerOffTitle.stringValue = strings.explainerOffTitle
         explainerOffDesc.stringValue = strings.explainerOffDesc
 
+        awakeSwitchTitle.stringValue = strings.awakeSwitchTitle
+        awakeSwitchDesc.stringValue = isAwake ? strings.awakeSwitchOnDesc : strings.awakeSwitchOffDesc
+        awakeSwitchToggle.setAccessibilityLabel(strings.awakeSwitchTitle)
+
         let preferencesHeadingText = isInitialSetup
             ? strings.initialPreferencesHeading
             : strings.preferencesHeading
         preferencesHeading.stringValue = preferencesHeadingText.uppercased()
 
-        dedicatedCapsLockModeTitle.stringValue = strings.dedicatedCapsLockMode
-        dedicatedCapsLockModeDesc.stringValue = strings.dedicatedCapsLockModeDesc
-        menuBarTitle.stringValue = strings.showMenuBarIcon
-        menuBarDesc.stringValue = strings.showMenuBarIconDesc
+        iconStyleTitle.stringValue = strings.menuBarIconStyleTitle
+        iconStyleDesc.stringValue = strings.menuBarIconStyleDesc
+        iconStylePopUp.updateItems(
+            MenuBarIconStyle.allCases.map {
+                (title: $0.displayName(for: Preferences.language), value: $0.rawValue)
+            },
+            selected: Preferences.menuBarIconStyle.rawValue
+        )
+        iconStylePopUp.setAccessibilityLabel(strings.menuBarIconStyleTitle)
+
         languageTitle.stringValue = strings.language
-        dedicatedCapsLockModeToggle.setAccessibilityLabel(strings.dedicatedCapsLockMode)
-        menuBarToggle.setAccessibilityLabel(strings.showMenuBarIcon)
         languagePopUp.setAccessibilityLabel(strings.language)
         updateAdvancedSettingsButtonText(strings)
 
@@ -329,19 +247,9 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
         keepHotspotAliveTitle.stringValue = strings.keepHotspotAlive
         keepHotspotAliveDesc.stringValue = strings.keepHotspotAliveDesc
         keepHotspotAliveToggle.setAccessibilityLabel(strings.keepHotspotAlive)
-        externalCapsLockOffTitle.stringValue = strings.ignoreExternalCapsLockOffWhileLidClosed
-        externalCapsLockOffDesc.stringValue = strings.ignoreExternalCapsLockOffWhileLidClosedDesc
-        externalCapsLockOffToggle.setAccessibilityLabel(strings.ignoreExternalCapsLockOffWhileLidClosed)
-        hideIndicatorTitle.stringValue = strings.hideCapsLockIndicator
-        hideIndicatorDesc.stringValue = strings.hideCapsLockIndicatorDesc
-        hideIndicatorRestartNote.stringValue = strings.hideCapsLockIndicatorRestartNote
-        hideIndicatorToggle.setAccessibilityLabel(strings.hideCapsLockIndicator)
         openAtLoginTitle.stringValue = strings.openAtLogin
         openAtLoginDesc.stringValue = strings.openAtLoginDesc
         openAtLoginToggle.setAccessibilityLabel(strings.openAtLogin)
-        automaticUpdateChecksTitle.stringValue = strings.automaticUpdateChecks
-        automaticUpdateChecksDesc.stringValue = strings.automaticUpdateChecksDesc
-        automaticUpdateChecksToggle.setAccessibilityLabel(strings.automaticUpdateChecks)
 
         autoOffControl.setStrings(
             desc: autoOffDescriptionProvider() ?? strings.autoOffTimerDesc,
@@ -352,46 +260,8 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
             minutesUnit: strings.autoOffMinutesUnit,
             restart: strings.autoOffRestart
         )
-        shortcutHeading.stringValue = strings.keyboardShortcut.uppercased()
-        shortcutDesc.stringValue = strings.keyboardShortcutDesc
-        shortcutRecorder.setStrings(
-            placeholder: strings.shortcutRecorderPlaceholder,
-            recording: strings.shortcutRecorderRecording,
-            action: strings.shortcutRecorderAction,
-            registrationFailed: strings.shortcutRegistrationFailed
-        )
-        shortcutRecorder.setAccessibilityLabel(strings.keyboardShortcut)
-        shortcutRecorder.setAccessibilityHelp(strings.keyboardShortcutDesc)
-
-        updateToolsDownloading(toolsDownloading)
-        supportButton.attributedTitle = NSAttributedString(
-            string: strings.supportCapsomnia,
-            attributes: [
-                .font: NSFont.systemFont(ofSize: 12),
-                .foregroundColor: Brand.textDim,
-                .underlineStyle: NSUnderlineStyle.single.rawValue
-            ]
-        )
-        supportButton.setAccessibilityLabel(strings.supportCapsomnia)
-        updateHeading.stringValue = strings.updatesHeading.uppercased()
-        updateVersionLabel.stringValue = availableUpdateVersion.map { String(format: strings.updateAvailableVersionFormat, $0) } ?? ""
-        updateCurrentVersionLabel.stringValue = String(format: strings.updateCurrentVersionFormat, currentVersion)
-        updateButton.title = strings.updateAction
-        updateButton.toolTip = strings.updateDownloadAndInstall
-        updateButton.setAccessibilityHelp(strings.updateDownloadAndInstall)
-        releaseNotesButton.attributedTitle = NSAttributedString(
-            string: strings.releaseNotes,
-            attributes: [
-                .font: NSFont.systemFont(ofSize: 11),
-                .foregroundColor: Brand.textDim,
-                .underlineStyle: NSUnderlineStyle.single.rawValue
-            ]
-        )
-        releaseNotesButton.setAccessibilityLabel(strings.releaseNotes)
-        layoutUpdateRows()
 
         doneButton.title = isInitialSetup ? strings.getStarted : strings.done
-
         appHeader.isHidden = isAdvancedSettings
 
         updateValues()
@@ -422,15 +292,9 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
         headerIcon.setAccessibilityLabel(description)
     }
 
-    func updateAvailableVersion(_ version: String?) {
-        guard availableUpdateVersion != version else { return }
-        availableUpdateVersion = version
-        reloadText()
-        if page == .advancedSettings {
-            applyLayout()
-            resizeToFit()
-        }
-    }
+    func updateAvailableVersion(_ version: String?) {}
+    func updateToolsDownloading(_ downloading: Bool) {}
+    func updateToolsMessage(_ message: String?) {}
 
     func show(page: SettingsPage) {
         let wasVisible = window?.isVisible == true
@@ -452,30 +316,10 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
     }
 
     func windowWillClose(_ notification: Notification) {
-        // The controller and window are reused after closing, so transient
-        // recording state must not survive into the next presentation.
-        shortcutRecorder.cancelRecording()
         autoOffControl.dismissCustomEditor()
         autoOffControl.stopDisplayUpdates()
         guard page == .initialPreferences else { return }
         finishInitialSetup()
-    }
-
-    private var toolsDownloading = false
-    private var toolsMessage: String?
-
-    func updateToolsDownloading(_ downloading: Bool) {
-        toolsDownloading = downloading
-        if downloading { toolsMessage = nil }
-        toolsDownloadButton.isEnabled = !downloading
-        toolsDownloadButton.setTitle(toolsMessage ?? (downloading ? ToolsDownloadText.current.installing : ToolsDownloadText.current.entryTitle))
-        toolsDownloadButton.toolTip = ToolsDownloadText.current.entryDescription
-        toolsDownloadButton.setAccessibilityHelp(ToolsDownloadText.current.entryDescription)
-    }
-
-    func updateToolsMessage(_ message: String?) {
-        toolsMessage = message
-        toolsDownloadButton.setTitle(message ?? (toolsDownloading ? ToolsDownloadText.current.installing : ToolsDownloadText.current.entryTitle))
     }
 
     private func resizeToFit() {
@@ -517,12 +361,10 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
         appHeader.translatesAutoresizingMaskIntoConstraints = false
 
         explainerCard = buildExplainerCard()
-
+        awakeCard = buildAwakeCard()
         preferencesCard = buildPreferencesCard()
         keepDisplayAwakeCard = buildKeepDisplayAwakeCard()
         systemCard = buildSystemCard()
-        shortcutCard = buildShortcutCard()
-        updateCard = buildUpdateCard()
         autoOffCard = buildAutoOffCard()
         configureAdvancedHeader()
         configureAdvancedSettingsButton()
@@ -531,35 +373,11 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
 
         configureColumn(rootStack)
         configureColumn(bodyStack)
-        configureColumn(advancedLeftColumn)
-        configureColumn(advancedRightColumn)
-        advancedColumns.orientation = .horizontal
-        advancedColumns.alignment = .top
-        advancedColumns.distribution = .fillEqually
-        advancedColumns.spacing = Self.advancedColumnSpacing
-        advancedColumns.translatesAutoresizingMaskIntoConstraints = false
-        advancedColumns.addArrangedSubview(advancedLeftColumn)
-        advancedColumns.addArrangedSubview(advancedRightColumn)
-        advancedRightSpacer.translatesAutoresizingMaskIntoConstraints = false
-        advancedRightSpacer.heightAnchor.constraint(greaterThanOrEqualToConstant: 0).isActive = true
-        advancedRightSpacer.setContentHuggingPriority(
-            NSLayoutConstraint.Priority(1),
-            for: .vertical
-        )
         bodyStack.distribution = .fill
         rootStack.detachesHiddenViews = true
         rootStack.addArrangedSubview(appHeader)
         rootStack.addArrangedSubview(bodyStack)
         rootStack.setCustomSpacing(20, after: appHeader)
-
-        toolsDownloadButton.onClick = { [weak self] in self?.onToolsDownload() }
-        updateToolsDownloading(toolsDownloading)
-        supportButton.isBordered = false
-        supportButton.alignment = .center
-        supportButton.translatesAutoresizingMaskIntoConstraints = false
-        supportButton.target = self
-        supportButton.action = #selector(openSupport)
-        supportButton.toolTip = supportURL.absoluteString
 
         contentView.addSubview(rootStack)
         window?.contentView = contentView
@@ -570,22 +388,16 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
             doneButton.widthAnchor.constraint(equalTo: bodyStack.widthAnchor)
         ]
         settingsLayoutConstraints = [
+            awakeCard.widthAnchor.constraint(equalTo: bodyStack.widthAnchor),
             keepDisplayAwakeCard.widthAnchor.constraint(equalTo: bodyStack.widthAnchor),
             autoOffCard.widthAnchor.constraint(equalTo: bodyStack.widthAnchor),
             advancedSettingsButton.widthAnchor.constraint(equalTo: bodyStack.widthAnchor),
             doneButton.widthAnchor.constraint(equalTo: bodyStack.widthAnchor)
         ]
-        updateCardWidthConstraint = updateCard.widthAnchor.constraint(equalTo: advancedRightColumn.widthAnchor)
         advancedSettingsLayoutConstraints = [
             advancedHeader.widthAnchor.constraint(equalTo: bodyStack.widthAnchor),
-            advancedColumns.widthAnchor.constraint(equalTo: bodyStack.widthAnchor),
-            preferencesCard.widthAnchor.constraint(equalTo: advancedLeftColumn.widthAnchor),
-            systemCard.widthAnchor.constraint(equalTo: advancedLeftColumn.widthAnchor),
-            shortcutCard.widthAnchor.constraint(equalTo: advancedRightColumn.widthAnchor),
-            toolsDownloadButton.widthAnchor.constraint(equalTo: advancedRightColumn.widthAnchor),
-            supportButton.widthAnchor.constraint(equalTo: advancedRightColumn.widthAnchor),
-            advancedRightColumn.bottomAnchor.constraint(equalTo: advancedColumns.bottomAnchor),
-            toolsDownloadButton.bottomAnchor.constraint(equalTo: advancedRightColumn.bottomAnchor)
+            preferencesCard.widthAnchor.constraint(equalTo: bodyStack.widthAnchor),
+            systemCard.widthAnchor.constraint(equalTo: bodyStack.widthAnchor)
         ]
 
         NSLayoutConstraint.activate([
@@ -602,15 +414,12 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
     }
 
     private func applyLayout() {
-        updateCardWidthConstraint?.isActive = false
         NSLayoutConstraint.deactivate(
             initialPreferencesLayoutConstraints
                 + settingsLayoutConstraints
                 + advancedSettingsLayoutConstraints
         )
         clearArrangedSubviews(bodyStack)
-        clearArrangedSubviews(advancedLeftColumn)
-        clearArrangedSubviews(advancedRightColumn)
 
         switch page {
         case .initialPreferences:
@@ -622,43 +431,27 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
             NSLayoutConstraint.activate(initialPreferencesLayoutConstraints)
 
         case .settings:
+            bodyStack.addArrangedSubview(awakeCard)
             bodyStack.addArrangedSubview(autoOffCard)
             bodyStack.addArrangedSubview(keepDisplayAwakeCard)
             bodyStack.addArrangedSubview(advancedSettingsButton)
             bodyStack.addArrangedSubview(doneButton)
-            bodyStack.setCustomSpacing(20, after: autoOffCard)
-            bodyStack.setCustomSpacing(20, after: keepDisplayAwakeCard)
-            bodyStack.setCustomSpacing(20, after: advancedSettingsButton)
+            bodyStack.setCustomSpacing(16, after: awakeCard)
+            bodyStack.setCustomSpacing(16, after: autoOffCard)
+            bodyStack.setCustomSpacing(16, after: keepDisplayAwakeCard)
+            bodyStack.setCustomSpacing(16, after: advancedSettingsButton)
             NSLayoutConstraint.activate(settingsLayoutConstraints)
 
         case .advancedSettings:
             bodyStack.addArrangedSubview(advancedHeader)
-            bodyStack.addArrangedSubview(advancedColumns)
-
-            advancedLeftColumn.addArrangedSubview(preferencesHeading)
-            advancedLeftColumn.addArrangedSubview(preferencesCard)
-            advancedLeftColumn.addArrangedSubview(systemBehaviorHeading)
-            advancedLeftColumn.addArrangedSubview(systemCard)
-            advancedLeftColumn.setCustomSpacing(8, after: preferencesHeading)
-            advancedLeftColumn.setCustomSpacing(22, after: preferencesCard)
-            advancedLeftColumn.setCustomSpacing(8, after: systemBehaviorHeading)
-
-            advancedRightColumn.addArrangedSubview(shortcutHeading)
-            advancedRightColumn.addArrangedSubview(shortcutCard)
-            advancedRightColumn.addArrangedSubview(updateHeading)
-            advancedRightColumn.addArrangedSubview(updateCard)
-            advancedRightColumn.addArrangedSubview(advancedRightSpacer)
-            advancedRightColumn.addArrangedSubview(supportButton)
-            advancedRightColumn.addArrangedSubview(toolsDownloadButton)
-            advancedRightColumn.setCustomSpacing(16, after: updateCard)
-            advancedRightColumn.setCustomSpacing(0, after: advancedRightSpacer)
-            advancedRightColumn.setCustomSpacing(10, after: supportButton)
-            advancedRightColumn.setCustomSpacing(22, after: shortcutCard)
-            advancedRightColumn.setCustomSpacing(8, after: updateHeading)
-            updateCardWidthConstraint?.isActive = true
-            advancedRightColumn.setCustomSpacing(8, after: shortcutHeading)
-
-            bodyStack.setCustomSpacing(24, after: advancedHeader)
+            bodyStack.addArrangedSubview(preferencesHeading)
+            bodyStack.addArrangedSubview(preferencesCard)
+            bodyStack.addArrangedSubview(systemBehaviorHeading)
+            bodyStack.addArrangedSubview(systemCard)
+            bodyStack.setCustomSpacing(20, after: advancedHeader)
+            bodyStack.setCustomSpacing(8, after: preferencesHeading)
+            bodyStack.setCustomSpacing(20, after: preferencesCard)
+            bodyStack.setCustomSpacing(8, after: systemBehaviorHeading)
             NSLayoutConstraint.activate(advancedSettingsLayoutConstraints)
         }
     }
@@ -710,32 +503,38 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
         return settingsCard(cardRows([onRow, offRow]))
     }
 
-    private func buildPreferencesCard() -> NSView {
-        dedicatedCapsLockModeToggle.onToggle = { [weak self] enabled in
-            self?.onDedicatedCapsLockModeChange(enabled)
-            self?.updateValues()
+    private func buildAwakeCard() -> NSView {
+        awakeSwitchToggle.onToggle = { [weak self] enabled in
+            self?.onAwakeEnabledChange(enabled)
+            self?.reloadText()
         }
-        menuBarToggle.onToggle = { [weak self] enabled in
-            self?.onShowMenuBarIconChange(enabled)
-            self?.updateValues()
+        let row = settingRow(
+            title: awakeSwitchTitle,
+            desc: awakeSwitchDesc,
+            accessory: awakeSwitchToggle
+        )
+        return settingsCard(row, insets: NSEdgeInsets(top: 16, left: 18, bottom: 16, right: 18))
+    }
+
+    private func buildPreferencesCard() -> NSView {
+        iconStylePopUp.onSelect = { [weak self] rawValue in
+            guard let style = MenuBarIconStyle(rawValue: rawValue) else { return }
+            self?.onMenuBarIconStyleChange(style)
         }
         languagePopUp.onSelect = { [weak self] rawValue in
             guard let language = AppLanguage(rawValue: rawValue) else { return }
             self?.onLanguageChange(language)
         }
 
-        let dedicatedCapsLockModeRow = settingRow(
-            title: dedicatedCapsLockModeTitle,
-            desc: dedicatedCapsLockModeDesc,
-            accessory: dedicatedCapsLockModeToggle
+        let iconStyleRow = settingRow(
+            title: iconStyleTitle,
+            desc: iconStyleDesc,
+            accessory: iconStylePopUp
         )
-        let menuBarRow = settingRow(title: menuBarTitle, desc: menuBarDesc, accessory: menuBarToggle)
         let languageRow = settingRow(title: languageTitle, desc: nil, accessory: languagePopUp)
 
         return settingsCard(cardRows([
-            menuBarRow,
-            brandDivider(),
-            dedicatedCapsLockModeRow,
+            iconStyleRow,
             brandDivider(),
             languageRow
         ]))
@@ -832,14 +631,6 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
             self?.onKeepHotspotAliveChange(enabled)
             self?.updateValues()
         }
-        externalCapsLockOffToggle.onToggle = { [weak self] enabled in
-            self?.onIgnoreExternalCapsLockOffWhileLidClosedChange(enabled)
-            self?.updateValues()
-        }
-        hideIndicatorToggle.onToggle = { [weak self] enabled in
-            self?.onHideCapsLockIndicatorChange(enabled)
-            self?.updateValues()
-        }
         openAtLoginToggle.onToggle = { [weak self] enabled in
             self?.onLaunchAtLoginChange(enabled)
             self?.updateValues()
@@ -849,109 +640,17 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
             desc: keepHotspotAliveDesc,
             accessory: keepHotspotAliveToggle
         )
-        let externalCapsLockOffRow = settingRow(
-            title: externalCapsLockOffTitle,
-            desc: externalCapsLockOffDesc,
-            accessory: externalCapsLockOffToggle
-        )
-        let hideIndicatorRow = settingRow(
-            title: hideIndicatorTitle,
-            desc: hideIndicatorDesc,
-            accessory: hideIndicatorToggle
-        )
         let openAtLoginRow = settingRow(
             title: openAtLoginTitle,
             desc: openAtLoginDesc,
             accessory: openAtLoginToggle
         )
         let stack = cardRows([
-            hotspotRow, brandDivider(),
-            externalCapsLockOffRow, brandDivider(),
-            hideIndicatorRow, hideIndicatorRestartNote, brandDivider(),
+            hotspotRow,
+            brandDivider(),
             openAtLoginRow
         ])
-        stack.setCustomSpacing(6, after: hideIndicatorRow)
         return settingsCard(stack, insets: NSEdgeInsets(top: 16, left: 18, bottom: 16, right: 18))
-    }
-
-    private func buildShortcutCard() -> NSView {
-        shortcutRecorder.onShortcutChange = onKeyboardShortcutChange
-        shortcutRecorder.onRecordingChange = onKeyboardShortcutRecordingChange
-        shortcutDesc.setContentHuggingPriority(.required, for: .vertical)
-
-        let stack = cardRows([shortcutDesc, shortcutRecorder])
-        return settingsCard(stack, insets: NSEdgeInsets(top: 17, left: 18, bottom: 18, right: 18))
-    }
-
-    private func buildUpdateCard() -> NSView {
-        automaticUpdateChecksToggle.onToggle = { [weak self] enabled in
-            self?.onAutomaticUpdateChecksChange(enabled)
-            self?.updateValues()
-        }
-        automaticUpdateChecksRow = settingRow(
-            title: automaticUpdateChecksTitle,
-            desc: automaticUpdateChecksDesc,
-            accessory: automaticUpdateChecksToggle
-        )
-        updateButton.onClick = { [weak self] in
-            guard let self, let version = self.availableUpdateVersion else { return }
-            self.onUpdate(version)
-        }
-        releaseNotesButton.isBordered = false
-        releaseNotesButton.alignment = .left
-        releaseNotesButton.translatesAutoresizingMaskIntoConstraints = false
-        releaseNotesButton.target = self
-        releaseNotesButton.action = #selector(openReleaseNotes)
-        updateVersionRow.orientation = .horizontal
-        updateVersionRow.alignment = .firstBaseline
-        updateVersionRow.spacing = 8
-        updateVersionRow.translatesAutoresizingMaskIntoConstraints = false
-        updateVersionRow.addArrangedSubview(updateVersionLabel)
-        updateVersionRow.addArrangedSubview(releaseNotesButton)
-        let spacer = NSView()
-        spacer.translatesAutoresizingMaskIntoConstraints = false
-        spacer.setContentHuggingPriority(NSLayoutConstraint.Priority(1), for: .horizontal)
-        updateVersionRow.addArrangedSubview(spacer)
-        updateVersionLabel.setContentHuggingPriority(.required, for: .horizontal)
-        releaseNotesButton.setContentHuggingPriority(.required, for: .horizontal)
-        releaseNotesButton.setContentCompressionResistancePriority(.required, for: .horizontal)
-        let versionDetails = cardRows([updateVersionRow, updateCurrentVersionLabel], spacing: 3)
-        versionDetails.setHuggingPriority(.defaultLow, for: .horizontal)
-        updateButton.setContentHuggingPriority(.required, for: .horizontal)
-        updateButton.setContentCompressionResistancePriority(.required, for: .horizontal)
-        updateActionRow.orientation = .horizontal
-        updateActionRow.alignment = .centerY
-        updateActionRow.spacing = 16
-        updateActionRow.translatesAutoresizingMaskIntoConstraints = false
-        updateActionRow.addArrangedSubview(versionDetails)
-        updateActionRow.addArrangedSubview(updateButton)
-        updateButton.trailingAnchor.constraint(equalTo: updateActionRow.trailingAnchor).isActive = true
-        configureColumn(updateCardStack)
-        updateCardStack.spacing = 14
-        return settingsCard(updateCardStack, insets: NSEdgeInsets(top: 18, left: 18, bottom: 18, right: 18))
-    }
-
-    @objc private func openReleaseNotes() {
-        guard let version = availableUpdateVersion else { return }
-        onReleaseNotes(version)
-    }
-
-    @objc private func openSupport() {
-        onSupport()
-    }
-
-    private func layoutUpdateRows() {
-        NSLayoutConstraint.deactivate(updateRowWidthConstraints)
-        clearArrangedSubviews(updateCardStack)
-        var rows: [NSView] = [automaticUpdateChecksRow]
-        if availableUpdateVersion != nil {
-            rows += [updateDivider, updateActionRow]
-        }
-        rows.forEach { updateCardStack.addArrangedSubview($0) }
-        updateRowWidthConstraints = rows.map {
-            $0.widthAnchor.constraint(equalTo: updateCardStack.widthAnchor)
-        }
-        NSLayoutConstraint.activate(updateRowWidthConstraints)
     }
 
     private func buildAutoOffCard() -> NSView {
@@ -967,8 +666,9 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
     }
 
     private func updateValues() {
-        dedicatedCapsLockModeToggle.setOn(Preferences.dedicatedCapsLockMode)
-        menuBarToggle.setOn(Preferences.showMenuBarIcon)
+        let isAwake = awakeEnabledProvider()
+        awakeSwitchToggle.setOn(isAwake)
+        iconStylePopUp.setSelected(Preferences.menuBarIconStyle.rawValue)
         languagePopUp.setSelected(Preferences.language.rawValue)
         keepDisplayAwakeToggle.setOn(Preferences.keepDisplayAwake)
         lidLockCheckbox.state = Preferences.lockOnLidOpen ? .on : .off
@@ -977,17 +677,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
         lockSection.isHidden = !Preferences.keepDisplayAwake
         if wasHidden != lockSection.isHidden, page == .settings, window?.isVisible == true { resizeToFit() }
         keepHotspotAliveToggle.setOn(Preferences.keepHotspotAlive)
-        externalCapsLockOffToggle.setOn(Preferences.ignoreExternalCapsLockOffWhileLidClosed)
-        let indicatorState = capsLockIndicatorStateProvider()
-        hideIndicatorToggle.setOn(indicatorState.hidden)
-        let noteWasHidden = hideIndicatorRestartNote.isHidden
-        hideIndicatorRestartNote.isHidden = !indicatorState.restartPending
-        if noteWasHidden != hideIndicatorRestartNote.isHidden, window?.isVisible == true {
-            resizeToFit()
-        }
         openAtLoginToggle.setOn(Preferences.launchAtLogin)
-        automaticUpdateChecksToggle.setOn(Preferences.automaticUpdateChecks)
-        shortcutRecorder.setShortcut(Preferences.keyboardShortcut)
         autoOffControl.setMinutes(Preferences.autoOffMinutes)
     }
 
@@ -1056,8 +746,9 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
 
     private func finishInitialSetup() {
         page = .settings
-        onShowMenuBarIconChange(menuBarToggle.isOn)
-        onDedicatedCapsLockModeChange(dedicatedCapsLockModeToggle.isOn)
+        if let style = MenuBarIconStyle(rawValue: iconStylePopUp.selectedValue) {
+            onMenuBarIconStyleChange(style)
+        }
         if let language = AppLanguage(rawValue: languagePopUp.selectedValue) {
             onLanguageChange(language)
         }

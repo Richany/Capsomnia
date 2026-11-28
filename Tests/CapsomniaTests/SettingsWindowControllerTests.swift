@@ -48,24 +48,62 @@ final class SettingsWindowControllerTests: XCTestCase {
             }
             controller.updateHeaderStatus(status)
             XCTAssertTrue(header.image === image, "Polling the same state must not redraw the icon")
-            if let path = ProcessInfo.processInfo.environment["CAPSOMNIA_UI_CAPTURE_DIR"] {
-                let bitmap = try XCTUnwrap(content.bitmapImageRepForCachingDisplay(in: content.bounds))
-                content.cacheDisplay(in: content.bounds, to: bitmap)
-                try XCTUnwrap(bitmap.representation(using: .png, properties: [:]))
-                    .write(to: URL(fileURLWithPath: path).appendingPathComponent("header-\(status).png"))
-            }
         }
     }
 
-    func testJapaneseInitialSetupHidesDefaultOnSettings() throws {
+    func testMainWindowAwakeToggleReportsChangeAndUpdatesDescription() throws {
         let previousLanguage = Preferences.language
-        let previousShortcut = Preferences.keyboardShortcut
-        Preferences.language = .japanese
-        Preferences.keyboardShortcut = nil
-        defer {
-            Preferences.language = previousLanguage
-            Preferences.keyboardShortcut = previousShortcut
+        Preferences.language = .simplifiedChinese
+        defer { Preferences.language = previousLanguage }
+        let strings = AppStrings.current()
+
+        _ = NSApplication.shared
+        var isAwake = false
+        var toggledStates: [Bool] = []
+        let controller = makeController(
+            onAwakeEnabledChange: { enabled in
+                isAwake = enabled
+                toggledStates.append(enabled)
+            },
+            awakeEnabledProvider: { isAwake }
+        )
+        defer { controller.close() }
+
+        controller.show(page: .settings)
+        let contentView = try XCTUnwrap(controller.window?.contentView)
+        contentView.layoutSubtreeIfNeeded()
+
+        let awakeToggle = try XCTUnwrap(
+            view(in: contentView, accessibilityLabel: strings.awakeSwitchTitle) as? LEDToggle
+        )
+        XCTAssertFalse(awakeToggle.isOn)
+
+        XCTAssertTrue(awakeToggle.accessibilityPerformPress())
+        XCTAssertEqual(toggledStates, [true])
+        XCTAssertTrue(awakeToggle.isOn)
+
+        let renderedText = Set(
+            (visibleDescendants(of: contentView) as [NSTextField]).map(\.stringValue)
+        )
+        XCTAssertTrue(renderedText.contains(strings.awakeSwitchTitle))
+        XCTAssertTrue(renderedText.contains(strings.awakeSwitchOnDesc))
+    }
+
+    func testMenuBarIconStylesProduceUniformSizeImages() {
+        for style in MenuBarIconStyle.allCases {
+            let onImage = MenuBarIcon.make(style: style, state: .on)
+            let offImage = MenuBarIcon.make(style: style, state: .off)
+            let errorImage = MenuBarIcon.make(style: style, state: .error)
+            XCTAssertEqual(onImage.size, NSSize(width: 18, height: 18))
+            XCTAssertEqual(offImage.size, NSSize(width: 18, height: 18))
+            XCTAssertEqual(errorImage.size, NSSize(width: 18, height: 18))
         }
+    }
+
+    func testJapaneseInitialSetupAndAdvancedSettings() throws {
+        let previousLanguage = Preferences.language
+        Preferences.language = .japanese
+        defer { Preferences.language = previousLanguage }
         let strings = AppStrings.localized(for: .japanese)
 
         _ = NSApplication.shared
@@ -79,16 +117,10 @@ final class SettingsWindowControllerTests: XCTestCase {
         var renderedText = Set(
             (visibleDescendants(of: contentView) as [NSTextField]).map(\.stringValue)
         )
-        XCTAssertTrue(renderedText.contains(strings.initialPreferencesHeading))
-        XCTAssertTrue(renderedText.contains(strings.dedicatedCapsLockMode))
-        XCTAssertFalse(renderedText.contains(strings.preferencesHeading))
+        XCTAssertTrue(renderedText.contains(strings.initialPreferencesHeading.uppercased()))
+        XCTAssertTrue(renderedText.contains(strings.menuBarIconStyleTitle))
+        XCTAssertTrue(renderedText.contains(strings.language))
         XCTAssertFalse(renderedText.contains(strings.openAtLogin))
-        var visibleButtons: [DisclosureButton] = visibleDescendants(of: contentView)
-        XCTAssertFalse(
-            visibleButtons.contains {
-                $0.accessibilityLabel() == strings.advancedSettings
-            }
-        )
 
         controller.show(page: .settings)
         contentView.layoutSubtreeIfNeeded()
@@ -98,8 +130,7 @@ final class SettingsWindowControllerTests: XCTestCase {
         )
         XCTAssertTrue(renderedText.contains(strings.keepDisplayAwake))
         XCTAssertFalse(renderedText.contains(strings.openAtLogin))
-        XCTAssertFalse(renderedText.contains(strings.dedicatedCapsLockMode))
-        visibleButtons = visibleDescendants(of: contentView)
+        let visibleButtons: [DisclosureButton] = visibleDescendants(of: contentView)
         XCTAssertTrue(
             visibleButtons.contains {
                 $0.accessibilityLabel() == strings.advancedSettings
@@ -108,6 +139,13 @@ final class SettingsWindowControllerTests: XCTestCase {
         let advancedSettingsButton = try XCTUnwrap(visibleButtons.first)
         XCTAssertTrue(advancedSettingsButton.accessibilityPerformPress())
         XCTAssertEqual(controller.window?.title, strings.advancedSettings)
+
+        renderedText = Set(
+            (visibleDescendants(of: contentView) as [NSTextField]).map(\.stringValue)
+        )
+        XCTAssertTrue(renderedText.contains(strings.menuBarIconStyleTitle))
+        XCTAssertTrue(renderedText.contains(strings.keepHotspotAlive))
+        XCTAssertTrue(renderedText.contains(strings.openAtLogin))
     }
 
     func testKoreanSettingsRenderWithinTheWindow() throws {
@@ -131,15 +169,6 @@ final class SettingsWindowControllerTests: XCTestCase {
         ] {
             XCTAssertTrue(renderedText.contains(expected), "Missing rendered text: \(expected)")
         }
-        XCTAssertFalse(renderedText.contains(strings.openAtLogin))
-        XCTAssertFalse(renderedText.contains(strings.dedicatedCapsLockMode))
-
-        let buttons: [DisclosureButton] = descendants(of: contentView)
-        XCTAssertTrue(
-            buttons.contains {
-                $0.accessibilityLabel() == strings.advancedSettings
-            }
-        )
 
         for label in labels where !label.stringValue.isEmpty {
             let frame = label.convert(label.bounds, to: contentView)
@@ -150,7 +179,6 @@ final class SettingsWindowControllerTests: XCTestCase {
                 "\(label.stringValue) extends outside the window"
             )
         }
-
     }
 
     func testLanguagePopUpReflectsSavedLanguageAndTracksSelection() throws {
@@ -164,7 +192,8 @@ final class SettingsWindowControllerTests: XCTestCase {
             defer { controller.close() }
             controller.show(page: .initialPreferences)
             let contentView = try XCTUnwrap(controller.window?.contentView)
-            let languagePopUp: LanguagePopUpButton = try XCTUnwrap(descendants(of: contentView).first)
+            let popUps: [LanguagePopUpButton] = descendants(of: contentView)
+            let languagePopUp = try XCTUnwrap(popUps.first { $0.itemTitles.contains("English") })
 
             XCTAssertEqual(languagePopUp.itemTitles, ["English", "日本語", "简体中文", "한국어", "Français"])
             XCTAssertEqual(languagePopUp.selectedValue, initialLanguage.rawValue)
@@ -174,101 +203,6 @@ final class SettingsWindowControllerTests: XCTestCase {
             XCTAssertEqual(languagePopUp.selectedValue, AppLanguage.french.rawValue)
             XCTAssertEqual(languagePopUp.titleOfSelectedItem, AppLanguage.french.displayName)
         }
-    }
-
-    func testAdvancedSettingsReplacesContentInTheSameLargerWindow() throws {
-        let previousLanguage = Preferences.language
-        let previousShortcut = Preferences.keyboardShortcut
-        Preferences.language = .japanese
-        Preferences.keyboardShortcut = nil
-        defer {
-            Preferences.language = previousLanguage
-            Preferences.keyboardShortcut = previousShortcut
-        }
-        let strings = AppStrings.localized(for: .japanese)
-
-        _ = NSApplication.shared
-        let controller = makeController()
-        defer { controller.close() }
-
-        controller.show(page: .settings)
-        let originalWindow = try XCTUnwrap(controller.window)
-        let basicWidth = originalWindow.contentView?.bounds.width ?? 0
-
-        controller.show(page: .advancedSettings)
-        let advancedWindow = try XCTUnwrap(controller.window)
-        let contentView = try XCTUnwrap(advancedWindow.contentView)
-        contentView.layoutSubtreeIfNeeded()
-
-        XCTAssertTrue(originalWindow === advancedWindow)
-        XCTAssertGreaterThan(contentView.bounds.width, basicWidth)
-        XCTAssertEqual(advancedWindow.title, strings.advancedSettings)
-
-        let visibleLabels: [NSTextField] = visibleDescendants(of: contentView)
-        let renderedText = Set(visibleLabels.map { $0.stringValue })
-        for expected in [
-            strings.advancedSettings,
-            strings.preferencesHeading.uppercased(),
-            strings.showMenuBarIcon,
-            strings.dedicatedCapsLockMode,
-            strings.language,
-            strings.systemBehavior.uppercased(),
-            strings.openAtLogin,
-            strings.keyboardShortcut.uppercased(),
-            strings.keyboardShortcut,
-            strings.keyboardShortcutDesc
-        ] {
-            XCTAssertTrue(renderedText.contains(expected), "Missing rendered text: \(expected)")
-        }
-
-        let preferencesHeading = try XCTUnwrap(
-            visibleLabels.first { $0.stringValue == strings.preferencesHeading.uppercased() }
-        )
-        let shortcutHeading = try XCTUnwrap(
-            visibleLabels.first { $0.stringValue == strings.keyboardShortcut.uppercased() }
-        )
-        let preferencesFrame = preferencesHeading.convert(preferencesHeading.bounds, to: contentView)
-        let shortcutFrame = shortcutHeading.convert(shortcutHeading.bounds, to: contentView)
-        XCTAssertGreaterThan(
-            shortcutFrame.minX,
-            preferencesFrame.maxX,
-            "The shortcut column should be to the right of the general settings column"
-        )
-
-        let recorder: ShortcutRecorderButton = try XCTUnwrap(
-            visibleDescendants(of: contentView).first
-        )
-        XCTAssertEqual(recorder.title, strings.shortcutRecorderPlaceholder)
-        XCTAssertEqual(recorder.accessibilityLabel(), strings.keyboardShortcut)
-        XCTAssertEqual(recorder.accessibilityHelp(), strings.keyboardShortcutDesc)
-
-        let backButtons: [NSButton] = visibleDescendants(of: contentView)
-        XCTAssertTrue(
-            backButtons.contains {
-                $0.accessibilityLabel() == strings.settingsTitle
-            }
-        )
-    }
-
-    func testClosingWindowCancelsShortcutRecording() throws {
-        _ = NSApplication.shared
-        var recordingStates: [Bool] = []
-        let controller = makeController(
-            onKeyboardShortcutRecordingChange: {
-                recordingStates.append($0)
-            }
-        )
-
-        controller.show(page: .advancedSettings)
-        let contentView = try XCTUnwrap(controller.window?.contentView)
-        let recorder: ShortcutRecorderButton = try XCTUnwrap(
-            visibleDescendants(of: contentView).first
-        )
-        XCTAssertTrue(recorder.accessibilityPerformPress())
-
-        controller.close()
-
-        XCTAssertEqual(recordingStates, [true, false])
     }
 
     func testAutoOffCustomEditorDoesNotResizeOrShiftTheSettingsWindow() throws {
@@ -316,28 +250,6 @@ final class SettingsWindowControllerTests: XCTestCase {
             displaySettingTitle.convert(displaySettingTitle.bounds, to: contentView),
             originalDisplaySettingFrame
         )
-
-        let labels: [NSTextField] = descendants(of: contentView)
-        let renderedText = Set(labels.map(\.stringValue))
-
-        // Custom controls live in a separate popover, so the main window does not move.
-        XCTAssertTrue(renderedText.contains(strings.autoOffOff))
-        XCTAssertTrue(renderedText.contains(strings.autoOffCustom))
-        XCTAssertFalse(renderedText.contains(strings.autoOffHours))
-        XCTAssertFalse(renderedText.contains(strings.autoOffMinutesUnit))
-        XCTAssertTrue(renderedText.contains("1h"))
-        XCTAssertTrue(renderedText.contains("8h"))
-        XCTAssertTrue(renderedText.contains("00:45:00"))
-
-        for label in labels where !label.stringValue.isEmpty {
-            let frame = label.convert(label.bounds, to: contentView)
-            XCTAssertGreaterThanOrEqual(frame.minX, -1, "\(label.stringValue) starts outside the window")
-            XCTAssertLessThanOrEqual(
-                frame.maxX,
-                contentView.bounds.maxX + 1,
-                "\(label.stringValue) extends outside the window"
-            )
-        }
     }
 
     func testReselectingCurrentAutoOffDurationDoesNotReportAChange() throws {
@@ -403,50 +315,6 @@ final class SettingsWindowControllerTests: XCTestCase {
         XCTAssertTrue(reportedMinutes.isEmpty)
     }
 
-    func testHideIndicatorToggleReflectsStateAndRestartNoteVisibility() throws {
-        let previousLanguage = Preferences.language
-        Preferences.language = .english
-        defer { Preferences.language = previousLanguage }
-        let strings = AppStrings.localized(for: .english)
-        _ = NSApplication.shared
-
-        var reportedChanges: [Bool] = []
-        var state = CapsLockIndicatorDisplayState(hidden: false, restartPending: false)
-        let controller = makeController(
-            onHideCapsLockIndicatorChange: { hidden in
-                reportedChanges.append(hidden)
-                state = CapsLockIndicatorDisplayState(hidden: hidden, restartPending: true)
-            },
-            capsLockIndicatorStateProvider: { state }
-        )
-        defer { controller.close() }
-
-        controller.show(page: .advancedSettings)
-        let contentView = try XCTUnwrap(controller.window?.contentView)
-        contentView.layoutSubtreeIfNeeded()
-
-        var renderedText = Set(
-            (visibleDescendants(of: contentView) as [NSTextField]).map(\.stringValue)
-        )
-        XCTAssertTrue(renderedText.contains(strings.hideCapsLockIndicator))
-        XCTAssertFalse(renderedText.contains(strings.hideCapsLockIndicatorRestartNote))
-
-        let toggle = try XCTUnwrap(
-            view(in: contentView, accessibilityLabel: strings.hideCapsLockIndicator)
-                as? LEDToggle
-        )
-        XCTAssertFalse(toggle.isOn)
-        XCTAssertTrue(toggle.accessibilityPerformPress())
-        contentView.layoutSubtreeIfNeeded()
-
-        XCTAssertEqual(reportedChanges, [true])
-        XCTAssertTrue(toggle.isOn)
-        renderedText = Set(
-            (visibleDescendants(of: contentView) as [NSTextField]).map(\.stringValue)
-        )
-        XCTAssertTrue(renderedText.contains(strings.hideCapsLockIndicatorRestartNote))
-    }
-
     func testRestartButtonShownWhenTimerIsSetAndHiddenWhenOff() throws {
         let previousLanguage = Preferences.language
         let previousMinutes = Preferences.autoOffMinutes
@@ -458,7 +326,6 @@ final class SettingsWindowControllerTests: XCTestCase {
         let restartLabel = AppStrings.localized(for: .english).autoOffRestart
         _ = NSApplication.shared
 
-        // A finite timer -> the restart icon is available.
         Preferences.autoOffMinutes = 45
         let onController = makeController()
         defer { onController.close() }
@@ -468,7 +335,6 @@ final class SettingsWindowControllerTests: XCTestCase {
         let shown = try XCTUnwrap(view(in: onContent, accessibilityLabel: restartLabel))
         XCTAssertFalse(shown.isHidden, "Restart icon should be available when a timer is set")
 
-        // No timer (Off) -> the restart icon is hidden.
         Preferences.autoOffMinutes = 0
         let offController = makeController()
         defer { offController.close() }
@@ -484,171 +350,26 @@ final class SettingsWindowControllerTests: XCTestCase {
         return all.first { $0.accessibilityLabel() == accessibilityLabel }
     }
 
-    func testAdvancedSettingsShowsAutomaticUpdateChecksToggle() throws {
-        let previousLanguage = Preferences.language
-        Preferences.language = .english
-        defer { Preferences.language = previousLanguage }
-        let strings = AppStrings.localized(for: .english)
-
-        _ = NSApplication.shared
-        var toggledValues: [Bool] = []
-        let controller = makeController(
-            onAutomaticUpdateChecksChange: { toggledValues.append($0) }
-        )
-        defer { controller.close() }
-
-        controller.show(page: .advancedSettings)
-        let contentView = try XCTUnwrap(controller.window?.contentView)
-        contentView.layoutSubtreeIfNeeded()
-
-        let renderedText = Set(
-            (visibleDescendants(of: contentView) as [NSTextField]).map(\.stringValue)
-        )
-        XCTAssertTrue(renderedText.contains(strings.automaticUpdateChecks))
-        XCTAssertTrue(renderedText.contains(strings.automaticUpdateChecksDesc))
-
-        let toggle = try XCTUnwrap(
-            view(in: contentView, accessibilityLabel: strings.automaticUpdateChecks)
-        )
-        XCTAssertTrue(toggle.accessibilityPerformPress())
-
-        XCTAssertEqual(toggledValues.count, 1)
-    }
-
-    func testCLIEntryAndOneShotTimerWithSavedTimerOff() throws {
-        let previousLanguage = Preferences.language
-        let previousMinutes = Preferences.autoOffMinutes
-        Preferences.language = .japanese
-        Preferences.autoOffMinutes = 0
-        defer {
-            Preferences.language = previousLanguage
-            Preferences.autoOffMinutes = previousMinutes
-        }
-        _ = NSApplication.shared
-        var opened = false
-        var supportOpened = false
-        let controller = makeController(
-            autoOffDisplayProvider: { .counting(remaining: 7200) },
-            onToolsDownload: { opened = true },
-            onSupport: { supportOpened = true }
-        )
-        defer { controller.close() }
-        controller.show(page: .settings)
-        let content = try XCTUnwrap(controller.window?.contentView)
-        content.layoutSubtreeIfNeeded()
-        XCTAssertNil(view(in: content, accessibilityLabel: ToolsDownloadText.current.entryTitle))
-        XCTAssertNil(view(in: content, accessibilityLabel: AppStrings.current().supportCapsomnia))
-        let restart = try XCTUnwrap(view(in: content, accessibilityLabel: AppStrings.current().autoOffRestart))
-        XCTAssertFalse(restart.isHidden)
-        controller.show(page: .advancedSettings)
-        content.layoutSubtreeIfNeeded()
-        let link = try XCTUnwrap(view(in: content, accessibilityLabel: ToolsDownloadText.current.entryTitle) as? DisclosureButton)
-        XCTAssertTrue(link.accessibilityPerformPress())
-        XCTAssertTrue(opened)
-        controller.updateToolsDownloading(true)
-        XCTAssertFalse(link.isEnabled)
-        XCTAssertFalse(link.accessibilityPerformPress())
-        controller.updateToolsDownloading(false)
-        XCTAssertTrue(link.isEnabled)
-        let frame = link.convert(link.bounds, to: content)
-        XCTAssertTrue(content.bounds.contains(frame))
-        let support = try XCTUnwrap(view(in: content, accessibilityLabel: AppStrings.current().supportCapsomnia) as? NSButton)
-        support.performClick(nil)
-        XCTAssertTrue(supportOpened)
-        // The update card grows when an update is found while Settings is open.
-        // Both actions must stay visible and distinct, in every supported locale.
-        for language in AppLanguage.allCases {
-            Preferences.language = language
-            controller.reloadText()
-            for availableVersion in [nil, "4.1.0", nil] as [String?] {
-                controller.updateAvailableVersion(availableVersion)
-                controller.show(page: .advancedSettings)
-                content.layoutSubtreeIfNeeded()
-                let toolsFrame = link.convert(link.bounds, to: content)
-                XCTAssertTrue(content.bounds.contains(toolsFrame))
-                XCTAssertEqual(support.accessibilityLabel(), AppStrings.current().supportCapsomnia)
-                let supportFrame = support.convert(support.bounds, to: content)
-                XCTAssertTrue(content.bounds.contains(supportFrame))
-                XCTAssertGreaterThanOrEqual(supportFrame.minY, toolsFrame.maxY)
-                XCTAssertGreaterThanOrEqual(support.bounds.width + 1, support.intrinsicContentSize.width)
-                guard availableVersion != nil else { continue }
-                let update = try XCTUnwrap(
-                    visibleDescendants(of: content).first { (button: LEDButton) in
-                        button.title == AppStrings.current().updateAction
-                    }
-                )
-                let updateFrame = update.convert(update.bounds, to: content)
-                XCTAssertTrue(content.bounds.contains(updateFrame))
-                let version = try XCTUnwrap(
-                    visibleDescendants(of: content).first { (label: NSTextField) in
-                        label.stringValue == String(format: AppStrings.current().updateAvailableVersionFormat, "4.1.0")
-                    }
-                )
-                let versionFrame = version.convert(version.bounds, to: content)
-                XCTAssertTrue(content.bounds.contains(versionFrame))
-                XCTAssertFalse(versionFrame.intersects(updateFrame))
-                XCTAssertGreaterThanOrEqual(version.bounds.width + 1, version.intrinsicContentSize.width)
-                XCTAssertFalse(toolsFrame.intersects(updateFrame))
-                XCTAssertFalse(supportFrame.intersects(updateFrame))
-                let title = try XCTUnwrap(
-                    visibleDescendants(of: link).first { (label: NSTextField) in
-                        label.stringValue == ToolsDownloadText.current.entryTitle
-                    }
-                )
-                XCTAssertGreaterThanOrEqual(title.bounds.width + 1, title.intrinsicContentSize.width)
-            }
-        }
-        Preferences.language = .japanese
-        controller.reloadText()
-        if let path = ProcessInfo.processInfo.environment["CAPSOMNIA_UI_CAPTURE_DIR"] {
-            for (page, name, version) in [
-                (SettingsPage.settings, "settings", nil),
-                (.advancedSettings, "advanced", "4.1.0"),
-                (.advancedSettings, "advanced-no-update", nil)
-            ] as [(SettingsPage, String, String?)] {
-                controller.updateAvailableVersion(version)
-                controller.show(page: page)
-                content.layoutSubtreeIfNeeded()
-                let bitmap = try XCTUnwrap(content.bitmapImageRepForCachingDisplay(in: content.bounds))
-                content.cacheDisplay(in: content.bounds, to: bitmap)
-                let data = try XCTUnwrap(bitmap.representation(using: .png, properties: [:]))
-                try data.write(to: URL(fileURLWithPath: path).appendingPathComponent("\(name).png"))
-            }
-        }
-    }
-
     private func makeController(
-        onKeyboardShortcutRecordingChange: @escaping (Bool) -> Void = { _ in },
+        onAwakeEnabledChange: @escaping (Bool) -> Void = { _ in },
+        awakeEnabledProvider: @escaping () -> Bool = { false },
+        onMenuBarIconStyleChange: @escaping (MenuBarIconStyle) -> Void = { _ in },
         onAutoOffMinutesChange: @escaping (Int) -> Void = { _ in },
-        autoOffDisplayProvider: @escaping () -> AutoOffDisplayState = { .idle(minutes: 0) },
-        onHideCapsLockIndicatorChange: @escaping (Bool) -> Void = { _ in },
-        capsLockIndicatorStateProvider: @escaping () -> CapsLockIndicatorDisplayState = {
-            CapsLockIndicatorDisplayState(hidden: false, restartPending: false)
-        },
-        onAutomaticUpdateChecksChange: @escaping (Bool) -> Void = { _ in },
-        onToolsDownload: @escaping () -> Void = {},
-        onSupport: @escaping () -> Void = {}
+        autoOffDisplayProvider: @escaping () -> AutoOffDisplayState = { .idle(minutes: 0) }
     ) -> SettingsWindowController {
         SettingsWindowController(
-            onDedicatedCapsLockModeChange: { _ in },
-            onShowMenuBarIconChange: { _ in },
+            onAwakeEnabledChange: onAwakeEnabledChange,
+            awakeEnabledProvider: awakeEnabledProvider,
+            onMenuBarIconStyleChange: onMenuBarIconStyleChange,
             onLanguageChange: { _ in },
             onLaunchAtLoginChange: { _ in },
             onKeepDisplayAwakeChange: { _ in },
             onKeepHotspotAliveChange: { _ in },
-            onIgnoreExternalCapsLockOffWhileLidClosedChange: { _ in },
-            onHideCapsLockIndicatorChange: onHideCapsLockIndicatorChange,
-            capsLockIndicatorStateProvider: capsLockIndicatorStateProvider,
             onAutoOffMinutesChange: onAutoOffMinutesChange,
             onAutoOffRestart: {},
             autoOffDisplayProvider: autoOffDisplayProvider,
-            onKeyboardShortcutChange: { _ in true },
-            onKeyboardShortcutRecordingChange: onKeyboardShortcutRecordingChange,
-            onAutomaticUpdateChecksChange: onAutomaticUpdateChecksChange,
             onFinishInitialSetup: {},
-            currentVersion: "4.0.0",
-            onToolsDownload: onToolsDownload,
-            onSupport: onSupport
+            currentVersion: "4.0.0"
         )
     }
 

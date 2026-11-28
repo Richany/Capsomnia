@@ -1,3 +1,18 @@
+# Capsomnia (Menu-Bar-Only Custom Fork)
+
+> **Fork Notice**: This repository is a personal custom fork of [fuji-mak/Capsomnia](https://github.com/fuji-mak/Capsomnia) (MIT License, Copyright © 2026 Taketo Fujimaki).
+> - The `main` branch stays cleanly synced with upstream `fuji-mak/Capsomnia`.
+> - All customizations live on the `custom/menu-bar-only` branch:
+>   1. **Decoupled from Caps Lock & Keyboard**: Removed all physical Caps Lock polling/writing, HID monitors, global `CGEventTap` hooks, Accessibility/Input Monitoring permission requirements, and global hotkeys. Sleep prevention is controlled purely via software state.
+>   2. **Menu Bar & Main Window Controls**: Menu bar icon is always visible; the top menu item directly shows status & toggles sleep prevention; added a prominent master switch card at the top of the main Settings window.
+>   3. **14 Compact `18×18` Solid Menu Bar Icons**: Built-in 14 icon styles (100% solid monochrome matching macOS Light/Dark menu bar when off, with a crisp green LED indicator dot at bottom-right when on, zero jitter when toggling).
+>   4. **No Upstream Auto-Updates**: Disabled background GitHub update checks to prevent official installers from overwriting this custom build.
+>   5. **All Core Upstream Features Preserved**: Privileged `pmset` helper, Auto-off timer & closed-lid sleep trigger, Computer Use mode (display assertion + closed-lid dimming), auto-lock on lid open, and mobile hotspot keep-alive remain intact.
+>
+> 中文说明请参阅 [简体中文 README](README.zh-Hans.md)。
+
+---
+
 # Capsomnia
 
 <p align="center">

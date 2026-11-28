@@ -92,6 +92,111 @@ enum AppLanguage: String, CaseIterable {
     }
 }
 
+enum MenuBarIconStyle: String, CaseIterable {
+    case toggleSwitch = "toggleSwitch"
+    case steamingMug = "steamingMug"
+    case nightOwl = "nightOwl"
+    case energyLaptop = "energyLaptop"
+    case capsulePill = "capsulePill"
+    case pulseWave = "pulseWave"
+    case flame = "flame"
+    case powerShield = "powerShield"
+    case infinityLoop = "infinityLoop"
+    case terminal = "terminal"
+    case hourglass = "hourglass"
+    case powerRing = "powerRing"
+    case bolt = "bolt"
+    case cup = "cup"
+
+    func displayName(for language: AppLanguage = Preferences.language) -> String {
+        switch (self, language) {
+        case (.toggleSwitch, .simplifiedChinese): "#1 拨动开关"
+        case (.toggleSwitch, .japanese): "#1 トグルスイッチ"
+        case (.toggleSwitch, .korean): "#1 토글 스위치"
+        case (.toggleSwitch, .french): "#1 Interrupteur"
+        case (.toggleSwitch, .english): "#1 Toggle Switch"
+
+        case (.steamingMug, .simplifiedChinese): "#2 冒气马克杯"
+        case (.steamingMug, .japanese): "#2 ホットマグ"
+        case (.steamingMug, .korean): "#2 머그컵"
+        case (.steamingMug, .french): "#2 Mug fumant"
+        case (.steamingMug, .english): "#2 Steaming Mug"
+
+        case (.nightOwl, .simplifiedChinese): "#3 夜猫子"
+        case (.nightOwl, .japanese): "#3 フクロウ"
+        case (.nightOwl, .korean): "#3 올빼미"
+        case (.nightOwl, .french): "#3 Hibou"
+        case (.nightOwl, .english): "#3 Night Owl"
+
+        case (.energyLaptop, .simplifiedChinese): "#4 能量笔记本"
+        case (.energyLaptop, .japanese): "#4 ノートブック"
+        case (.energyLaptop, .korean): "#4 노트북"
+        case (.energyLaptop, .french): "#4 MacBook"
+        case (.energyLaptop, .english): "#4 Energy MacBook"
+
+        case (.capsulePill, .simplifiedChinese): "#5 觉醒胶囊"
+        case (.capsulePill, .japanese): "#5 カプセル"
+        case (.capsulePill, .korean): "#5 캡슐"
+        case (.capsulePill, .french): "#5 Capsule"
+        case (.capsulePill, .english): "#5 Capsule Pill"
+
+        case (.pulseWave, .simplifiedChinese): "#6 心电脉冲"
+        case (.pulseWave, .japanese): "#6 パルス波形"
+        case (.pulseWave, .korean): "#6 펄스 파형"
+        case (.pulseWave, .french): "#6 Impulsion"
+        case (.pulseWave, .english): "#6 Pulse Wave"
+
+        case (.flame, .simplifiedChinese): "#7 小火苗"
+        case (.flame, .japanese): "#7 フレイム"
+        case (.flame, .korean): "#7 불꽃"
+        case (.flame, .french): "#7 Flamme"
+        case (.flame, .english): "#7 Flame"
+
+        case (.powerShield, .simplifiedChinese): "#8 能量护盾"
+        case (.powerShield, .japanese): "#8 シールド"
+        case (.powerShield, .korean): "#8 에너지 실드"
+        case (.powerShield, .french): "#8 Bouclier"
+        case (.powerShield, .english): "#8 Power Shield"
+
+        case (.infinityLoop, .simplifiedChinese): "#9 无限运行"
+        case (.infinityLoop, .japanese): "#9 インフィニティ"
+        case (.infinityLoop, .korean): "#9 무한 루프"
+        case (.infinityLoop, .french): "#9 Infini"
+        case (.infinityLoop, .english): "#9 Infinity"
+
+        case (.terminal, .simplifiedChinese): "#10 极客终端"
+        case (.terminal, .japanese): "#10 ターミナル"
+        case (.terminal, .korean): "#10 터미널"
+        case (.terminal, .french): "#10 Terminal"
+        case (.terminal, .english): "#10 Terminal"
+
+        case (.hourglass, .simplifiedChinese): "#11 计时沙漏"
+        case (.hourglass, .japanese): "#11 砂時計"
+        case (.hourglass, .korean): "#11 모래시계"
+        case (.hourglass, .french): "#11 Sablier"
+        case (.hourglass, .english): "#11 Hourglass"
+
+        case (.powerRing, .simplifiedChinese): "#12 电源光环"
+        case (.powerRing, .japanese): "#12 パワーリング"
+        case (.powerRing, .korean): "#12 전원 링"
+        case (.powerRing, .french): "#12 Alimentation"
+        case (.powerRing, .english): "#12 Power Ring"
+
+        case (.bolt, .simplifiedChinese): "⚡️ 经典闪电"
+        case (.bolt, .japanese): "⚡️ ボルト"
+        case (.bolt, .korean): "⚡️ 번개"
+        case (.bolt, .french): "⚡️ Éclair"
+        case (.bolt, .english): "⚡️ Classic Bolt"
+
+        case (.cup, .simplifiedChinese): "☕️ 经典咖啡杯"
+        case (.cup, .japanese): "☕️ カップ"
+        case (.cup, .korean): "☕️ 커피잔"
+        case (.cup, .french): "☕️ Tasse"
+        case (.cup, .english): "☕️ Classic Cup"
+        }
+    }
+}
+
 struct AppStrings {
     let dedicatedCapsLockMode: String
     let dedicatedCapsLockModeDesc: String
@@ -496,16 +601,16 @@ struct AppStrings {
                 quit: "退出",
                 settingsTitle: "设置",
                 welcomeTitle: "欢迎使用 Capsomnia",
-                explainerOnTitle: "Caps Lock 已开启",
+                explainerOnTitle: "防休眠已开启",
                 explainerOnDesc: "系统睡眠已停用——无论开盖还是合盖，任务都会继续运行。",
-                explainerOffTitle: "Caps Lock 已关闭",
+                explainerOffTitle: "防休眠已关闭",
                 explainerOffDesc: "已恢复正常睡眠。",
                 initialPreferencesHeading: "初始设置",
                 preferencesHeading: "偏好设置",
                 done: "完成",
                 getStarted: "开始使用",
-                tooltipOn: "Caps Lock 已开启：任务将保持运行",
-                tooltipOff: "Caps Lock 已关闭：正常睡眠",
+                tooltipOn: "防休眠已开启：任务将保持运行",
+                tooltipOff: "防休眠已关闭：正常睡眠",
                 tooltipError: "Capsomnia 无法更新睡眠设置——正在重试",
                 tooltipDedicatedPermission: "“防止大写转换”暂不可用，正在重试。请检查辅助功能权限。",
                 checkForUpdates: "检查更新…",
@@ -529,6 +634,76 @@ struct AppStrings {
                 automaticUpdateChecks: "自动检查更新",
                 automaticUpdateChecksDesc: "每天检查一次发布状态。"
             )
+        }
+    }
+
+    var awakeSwitchTitle: String {
+        switch Preferences.language {
+        case .simplifiedChinese: "合盖防休眠"
+        case .japanese: "スリープ抑止"
+        case .korean: "잠자기 방지"
+        case .french: "Empêcher la veille"
+        case .english: "Prevent Sleep"
+        }
+    }
+
+    var awakeSwitchOnDesc: String {
+        switch Preferences.language {
+        case .simplifiedChinese: "已开启 — 合盖时保持系统唤醒运行。"
+        case .japanese: "オン — 蓋を閉じても稼働し続けます。"
+        case .korean: "켜짐 — 덮개를 닫아도 계속 작동합니다."
+        case .french: "Activé — Actif même capot fermé."
+        case .english: "On — Mac stays awake when closed."
+        }
+    }
+
+    var awakeSwitchOffDesc: String {
+        switch Preferences.language {
+        case .simplifiedChinese: "已关闭 — 已恢复正常睡眠行为。"
+        case .japanese: "オフ — 通常のスリープ動作に戻ります。"
+        case .korean: "꺼짐 — 평소 잠자기 동작으로 돌아갑니다."
+        case .french: "Désactivé — Le Mac reprend son comportement de veille habituel."
+        case .english: "Off — Normal sleep behavior resumes."
+        }
+    }
+
+    var menuAwakeOnTitle: String {
+        switch Preferences.language {
+        case .simplifiedChinese: "防休眠：已开启（点击关闭）"
+        case .japanese: "スリープ抑止：オン（クリックでオフ）"
+        case .korean: "잠자기 방지: 켜짐 (클릭하여 끄기)"
+        case .french: "Antiveille : Activé (cliquer pour désactiver)"
+        case .english: "Prevent Sleep: ON (Click to Turn Off)"
+        }
+    }
+
+    var menuAwakeOffTitle: String {
+        switch Preferences.language {
+        case .simplifiedChinese: "防休眠：已关闭（点击开启）"
+        case .japanese: "スリープ抑止：オフ（クリックでオン）"
+        case .korean: "잠자기 방지: 꺼짐 (클릭하여 켜기)"
+        case .french: "Antiveille : Désactivé (cliquer pour activer)"
+        case .english: "Prevent Sleep: OFF (Click to Turn On)"
+        }
+    }
+
+    var menuBarIconStyleTitle: String {
+        switch Preferences.language {
+        case .simplifiedChinese: "菜单栏图标样式"
+        case .japanese: "メニューバーのアイコン"
+        case .korean: "메뉴 막대 아이콘"
+        case .french: "Icône de la barre des menus"
+        case .english: "Menu bar icon style"
+        }
+    }
+
+    var menuBarIconStyleDesc: String {
+        switch Preferences.language {
+        case .simplifiedChinese: "平时为 100% 实心图标，开启时右下角亮起绿色指示灯。"
+        case .japanese: "通常は塗りつぶしアイコン、オン時は右下に緑のランプが点灯します。"
+        case .korean: "평소에는 채워진 아이콘, 켜짐일 때는 오른쪽 아래에 녹색 표시등이 켜집니다."
+        case .french: "Icône pleine normale, point lumineux vert lorsqu’activé."
+        case .english: "100% solid icon when off, with a green indicator dot when on."
         }
     }
 }

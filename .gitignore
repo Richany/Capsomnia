@@ -4,4 +4,16 @@ node_modules/
 .wrangler/
 dist/
 *.app/
+*.pkg
+*.dmg
+*.zip
 .DS_Store
+
+# Local secrets, certificates, logs, and IDE user state
+.env
+.env.*
+*.log
+*.pem
+*.key
+*.p12
+xcuserdata/
