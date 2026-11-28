@@ -124,11 +124,11 @@ jobs:
             echo '```'
           } > /tmp/issue_body.md
 
-          EXISTING_ISSUE=$(gh issue list --state open --search "\"${ISSUE_TITLE}\" in:title" --json number --jq '.[0].number // empty')
+          EXISTING_ISSUE=$(gh issue list -R "${{ github.repository }}" --state open --search "\"${ISSUE_TITLE}\" in:title" --json number --jq '.[0].number // empty')
           if [ -n "$EXISTING_ISSUE" ]; then
-            gh issue edit "$EXISTING_ISSUE" --body-file /tmp/issue_body.md
+            gh issue edit "$EXISTING_ISSUE" -R "${{ github.repository }}" --body-file /tmp/issue_body.md
             echo "Updated existing reminder issue #${EXISTING_ISSUE}."
           else
-            gh issue create --title "$ISSUE_TITLE" --body-file /tmp/issue_body.md
+            gh issue create -R "${{ github.repository }}" --title "$ISSUE_TITLE" --body-file /tmp/issue_body.md
             echo "Created new reminder issue."
           fi
