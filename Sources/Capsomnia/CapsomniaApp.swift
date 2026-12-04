@@ -48,6 +48,11 @@ final class Capsomnia: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var pendingAutoOffPreferenceApplyWorkItem: DispatchWorkItem?
     private var signalSources: [DispatchSourceSignal] = []
     private var statusItem: NSStatusItem?
+    private var lastRenderedStatusButton: (
+        style: MenuBarIconStyle,
+        state: MenuBarIcon.State,
+        accessibilityLabel: String
+    )?
     private weak var toggleAwakeMenuItem: NSMenuItem?
     private weak var autoOffStatusMenuItem: NSMenuItem?
     private var autoOffPresetMenuItems: [NSMenuItem] = []
@@ -169,8 +174,9 @@ final class Capsomnia: NSObject, NSApplicationDelegate, NSMenuDelegate {
         if let button = item.button {
             button.title = ""
             button.imagePosition = .imageOnly
-            button.toolTip = appName
+            button.toolTip = nil
         }
+        lastRenderedStatusButton = nil
 
         log("status_item installed visible=\(item.isVisible) button=\(item.button != nil)")
 
@@ -898,13 +904,11 @@ final class Capsomnia: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     private func updateStatus(awakeOn: Bool) {
         refreshSettingsHeaderStatus()
-        guard let button = statusItem?.button else { return }
         let strings = AppStrings.current()
-        button.image = MenuBarIcon.make(
-            style: Preferences.menuBarIconStyle,
-            state: awakeOn ? .on : .off
+        renderStatusButton(
+            state: awakeOn ? .on : .off,
+            accessibilityLabel: awakeOn ? strings.tooltipOn : strings.tooltipOff
         )
-        button.toolTip = awakeOn ? strings.tooltipOn : strings.tooltipOff
     }
 
     private func refreshStatus(awakeOn: Bool) {
@@ -920,12 +924,34 @@ final class Capsomnia: NSObject, NSApplicationDelegate, NSMenuDelegate {
         if statusItem == nil {
             installStatusItem()
         }
-        guard let button = statusItem?.button else { return }
-        button.image = MenuBarIcon.make(
-            style: Preferences.menuBarIconStyle,
-            state: .error
+        renderStatusButton(
+            state: .error,
+            accessibilityLabel: AppStrings.current().tooltipError
         )
-        button.toolTip = AppStrings.current().tooltipError
+    }
+
+    /// Updates the menu bar button only when the visual state, style, or
+    /// accessibility label actually changes, and keeps `toolTip` nil so macOS
+    /// never pops up stray gray tooltip bubbles over the desktop during remote
+    /// desktop sessions or display reconfigurations.
+    private func renderStatusButton(
+        state: MenuBarIcon.State,
+        accessibilityLabel: String
+    ) {
+        guard let button = statusItem?.button else { return }
+        if button.toolTip != nil {
+            button.toolTip = nil
+        }
+        let style = Preferences.menuBarIconStyle
+        if let last = lastRenderedStatusButton,
+           last.style == style,
+           last.state == state,
+           last.accessibilityLabel == accessibilityLabel {
+            return
+        }
+        button.image = MenuBarIcon.make(style: style, state: state)
+        button.setAccessibilityLabel(accessibilityLabel)
+        lastRenderedStatusButton = (style, state, accessibilityLabel)
     }
 
     private func runHelper(_ mode: String) -> (status: Int32, stdout: String, stderr: String) {

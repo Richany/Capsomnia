@@ -174,15 +174,23 @@ final class AutoOffFormatterTests: XCTestCase {
         XCTAssertEqual(AutoOffFormatter.durationLabel(minutes: 60), "1h")
         XCTAssertEqual(AutoOffFormatter.durationLabel(minutes: 90), "1h 30m")
         XCTAssertEqual(AutoOffFormatter.durationLabel(minutes: 120), "2h")
+        XCTAssertEqual(AutoOffFormatter.durationLabel(minutes: 360), "6h")
         XCTAssertEqual(AutoOffFormatter.durationLabel(minutes: 480), "8h")
+        XCTAssertEqual(AutoOffFormatter.durationLabel(minutes: 720), "12h")
     }
 }
 
 final class AutoOffPresetTests: XCTestCase {
     func testQuickPickRecognizesPresetsOnly() {
+        XCTAssertTrue(AutoOffPreset.isQuickPick(30))
         XCTAssertTrue(AutoOffPreset.isQuickPick(60))
-        XCTAssertTrue(AutoOffPreset.isQuickPick(480))
+        XCTAssertTrue(AutoOffPreset.isQuickPick(120))
+        XCTAssertTrue(AutoOffPreset.isQuickPick(360))
+        XCTAssertTrue(AutoOffPreset.isQuickPick(720))
+        XCTAssertFalse(AutoOffPreset.isQuickPick(15))
         XCTAssertFalse(AutoOffPreset.isQuickPick(45))
+        XCTAssertFalse(AutoOffPreset.isQuickPick(240))
+        XCTAssertFalse(AutoOffPreset.isQuickPick(480))
         XCTAssertFalse(AutoOffPreset.isQuickPick(0))
     }
 
@@ -191,7 +199,7 @@ final class AutoOffPresetTests: XCTestCase {
         XCTAssertEqual(AutoOffPreset.maxCustomMinutes, 24 * 60)
         XCTAssertEqual(AutoOffPreset.customHourStep, 60)
         XCTAssertEqual(AutoOffPreset.customMinuteStep, 1)
-        XCTAssertEqual(AutoOffPreset.minuteOptions, [15, 30, 60, 120, 240, 480])
+        XCTAssertEqual(AutoOffPreset.minuteOptions, [30, 60, 120, 360, 720])
     }
 
     func testCustomMinuteAdjustmentUsesOneMinuteStepsAndClamps() {

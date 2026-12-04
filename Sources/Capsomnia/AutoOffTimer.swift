@@ -6,8 +6,8 @@ import Foundation
 /// turned off manually). It is offered separately as the "Off" chip rather than
 /// living in `minuteOptions`.
 enum AutoOffPreset {
-    /// Finite quick-pick durations, in minutes.
-    static let minuteOptions: [Int] = [15, 30, 60, 120, 240, 480]
+    /// Finite quick-pick durations, in minutes (30m, 1h, 2h, 6h, 12h).
+    static let minuteOptions: [Int] = [30, 60, 120, 360, 720]
 
     /// Lower/upper bounds for the custom picker.
     static let minCustomMinutes = 1
