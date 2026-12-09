@@ -34,13 +34,32 @@ jobs:
           git fetch upstream main --tags
           git fetch origin main "${CUSTOM_BRANCH}"
 
-          # 1. Fast-forward origin/main to match upstream/main automatically
+          # 1. Fast-forward origin/main to match upstream/main automatically.
+          # Note: GitHub forbids GITHUB_TOKEN from pushing commits that touch
+          # `.github/workflows/*`. If upstream updated workflows, try the Fork
+          # Sync API and otherwise skip gracefully without failing the job so
+          # macOS app update detection below still runs cleanly.
           git checkout -B main origin/main
           MAIN_BEHIND=$(git rev-list --count main..upstream/main)
           if [ "$MAIN_BEHIND" -gt 0 ]; then
-            git merge --ff-only upstream/main
-            git push origin main
-            echo "main_synced=true" >> "$GITHUB_OUTPUT"
+            WORKFLOW_CHANGED=$(git diff --name-only main..upstream/main -- .github/workflows/ | wc -l | tr -d ' ')
+            if [ "$WORKFLOW_CHANGED" -gt 0 ]; then
+              echo "Upstream touched .github/workflows/*; attempting Fork Sync API..."
+              if gh api -X POST "repos/${{ github.repository }}/merge-upstream" -f branch=main >/dev/null 2>&1; then
+                echo "main_synced=true" >> "$GITHUB_OUTPUT"
+              else
+                echo "::notice::Skipped pushing main because upstream modified .github/workflows/* (GITHUB_TOKEN lacks workflows permission)."
+                echo "main_synced=skipped_workflow_perm" >> "$GITHUB_OUTPUT"
+              fi
+            else
+              git merge --ff-only upstream/main
+              if git push origin main; then
+                echo "main_synced=true" >> "$GITHUB_OUTPUT"
+              else
+                echo "::warning::Could not push origin/main automatically; continuing upstream app check."
+                echo "main_synced=skipped_push_failed" >> "$GITHUB_OUTPUT"
+              fi
+            fi
           else
             echo "main_synced=false" >> "$GITHUB_OUTPUT"
           fi
@@ -96,6 +115,8 @@ jobs:
             echo "- **领先当前定制分支 (\`${CUSTOM_BRANCH}\`)**：**${BEHIND_COUNT}** 个提交"
             if [ "$MAIN_SYNCED" = "true" ]; then
               echo "- **本仓库 \`main\` 分支**：✅ 已自动同步至上游最新提交"
+            elif [ "$MAIN_SYNCED" = "skipped_workflow_perm" ]; then
+              echo "- **本仓库 \`main\` 分支**：⏭️ 上游改动了 \`.github/workflows/*\`，受 \`GITHUB_TOKEN\` 权限限制已跳过自动推送（本地合并时顺手执行 \`git push origin upstream/main:main\` 即可）"
             else
               echo "- **本仓库 \`main\` 分支**：已是上游最新提交"
             fi

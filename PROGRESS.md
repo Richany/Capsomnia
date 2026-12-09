@@ -13,6 +13,10 @@
 
 ## 变更记录
 
+### 2026-12-09 — 修复每日上游同步工作流权限报错
+- **问题**：上游 `fuji-mak/Capsomnia` 合并 Dependabot 提交 `0674930`（仅修改 `.github/workflows/*`），导致 `sync-upstream.yml` 用默认 `GITHUB_TOKEN` 推送 `origin/main` 时被 GitHub 拒绝（缺少 `workflows` 权限）并连续报错发邮件。
+- **修复**：手动将 `origin/main` fast-forward 同步至 `0674930`，并加固 `.github/workflows/sync-upstream.yml`：当检测到上游修改了 `.github/workflows/*` 时先尝试 Fork Sync API，若无权限则优雅跳过推送 `main` 而不中断任务，确保 macOS App 核心路径的上游更新检测继续正常运行。
+
 ### 2026-12-04 — 修复远程桌面气泡弹窗 & 调整定时预设档位
 - **修复 Bug（远程桌面凭空弹出灰底小气泡）**：
   - 根因：`CapsomniaApp.swift` 每 10 秒进行一次休眠状态校验时会无条件调用 `updateStatus`，重复给菜单栏 `NSStatusBarButton.toolTip` 赋值（`"防休眠已开启：任务将保持运行"`），在远程桌面/合盖虚拟屏/分辨率变化时容易触发 macOS `NSToolTipManager` 坐标错位，在桌面凭空弹出灰底小气泡。
